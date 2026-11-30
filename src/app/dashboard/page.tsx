@@ -150,6 +150,34 @@ export default function DashboardPage() {
     return { totalQuoted, acceptanceRate, avgDeal, decidedCount: decided.length, pipeline, engagement };
   }, [chosenQuotes, leads, events]);
 
+  // ---- Pipeline board: leads grouped by status, movable via dropdown ----
+  const board = useMemo(() => {
+    const map = new Map<string, Lead[]>();
+    for (const s of STATUS_OPTIONS) map.set(s, []);
+    for (const l of leads) {
+      const key = STATUS_OPTIONS.includes(l.status as (typeof STATUS_OPTIONS)[number])
+        ? l.status
+        : "new";
+      map.get(key)!.push(l);
+    }
+    for (const list of map.values()) {
+      list.sort(
+        (a, b) =>
+          new Date(b.last_contacted_at ?? 0).getTime() -
+          new Date(a.last_contacted_at ?? 0).getTime()
+      );
+    }
+    return map;
+  }, [leads]);
+
+  const moveLead = useCallback(
+    async (leadId: string, status: string) => {
+      setLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, status: status as Lead["status"] } : l)));
+      await supabase.from("leads").update({ status }).eq("id", leadId);
+    },
+    [supabase]
+  );
+
   // ---- Follow-up reminders: active leads with no contact in STALE_DAYS ----
   const needsAttention = useMemo(() => {
     const cutoff = Date.now() - STALE_DAYS * 86400000;
@@ -284,6 +312,69 @@ export default function DashboardPage() {
             </div>
           </div>
         )}
+
+        {/* Pipeline board */}
+        <div>
+          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-3">
+            Pipeline board
+          </h3>
+          <div className="flex gap-3 overflow-x-auto pb-2">
+            {STATUS_OPTIONS.map((status) => {
+              const cards = board.get(status) ?? [];
+              return (
+                <div
+                  key={status}
+                  className="w-64 shrink-0 bg-slate-200/60 rounded-xl p-2.5 flex flex-col max-h-[480px]"
+                >
+                  <div className="flex items-center justify-between px-1.5 pb-2">
+                    <span className="text-xs font-semibold text-slate-600 capitalize">
+                      {status}
+                    </span>
+                    <span className="text-[11px] font-bold text-slate-500 bg-white/70 rounded-full px-2 py-0.5">
+                      {cards.length}
+                    </span>
+                  </div>
+                  <div className="space-y-2 overflow-y-auto">
+                    {cards.map((lead) => (
+                      <div
+                        key={lead.id}
+                        className="bg-white rounded-lg border border-slate-200 p-3 shadow-sm"
+                      >
+                        <div className="text-sm font-medium text-slate-900 truncate">
+                          {lead.company_name || lead.contact_email}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                          {lead.contact_name} · {lead.contact_email}
+                        </div>
+                        <div className="flex items-center justify-between mt-2">
+                          <span className="text-[10px] text-slate-400">
+                            {lead.last_contacted_at
+                              ? `${Math.max(0, Math.floor((Date.now() - new Date(lead.last_contacted_at).getTime()) / 86400000))}d ago`
+                              : "no contact"}
+                          </span>
+                          <select
+                            value={lead.status}
+                            onChange={(e) => moveLead(lead.id, e.target.value)}
+                            className="text-[10px] border border-slate-200 rounded px-1 py-0.5 bg-slate-50 text-slate-600"
+                          >
+                            {STATUS_OPTIONS.map((s) => (
+                              <option key={s} value={s}>
+                                {s}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    ))}
+                    {cards.length === 0 && (
+                      <p className="text-[11px] text-slate-400 text-center py-4">Empty</p>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
 
         {/* Needs attention */}
         {needsAttention.length > 0 && (

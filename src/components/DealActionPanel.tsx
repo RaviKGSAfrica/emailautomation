@@ -32,6 +32,13 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
   const [mandays, setMandays] = useState("1");
   const [notes, setNotes] = useState<ThreadNote[]>([]);
   const [noteBody, setNoteBody] = useState("");
+  const [editingLead, setEditingLead] = useState(false);
+  const [leadForm, setLeadForm] = useState({
+    company_name: "",
+    contact_name: "",
+    contact_email: "",
+    phone: "",
+  });
 
   useEffect(() => {
     if (!lead) {
@@ -52,6 +59,25 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
       .order("created_at", { ascending: false })
       .then(({ data }) => setAudits((data as Audit[] | null) ?? []));
   }, [lead, supabase]);
+
+  useEffect(() => {
+    setEditingLead(false);
+    if (lead) {
+      setLeadForm({
+        company_name: lead.company_name ?? "",
+        contact_name: lead.contact_name ?? "",
+        contact_email: lead.contact_email ?? "",
+        phone: lead.phone ?? "",
+      });
+    }
+  }, [lead?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const saveLead = async () => {
+    if (!lead) return;
+    await supabase.from("leads").update(leadForm).eq("id", lead.id);
+    setEditingLead(false);
+    onLeadUpdated();
+  };
 
   // Team notes for the selected thread (internal only — never emailed)
   useEffect(() => {
@@ -144,20 +170,72 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
 
   return (
     <aside className="w-80 shrink-0 border-l border-slate-200 bg-slate-50 overflow-y-auto p-4 space-y-4">
-      {/* Lead summary */}
+      {/* Lead summary — editable CRM record */}
       <div className="bg-white border border-slate-200 rounded-xl p-4">
-        <h3 className="font-semibold text-slate-900 truncate">{lead.company_name}</h3>
-        <p className="text-xs text-slate-500 mt-1 truncate">
-          {lead.contact_name} · {lead.contact_email}
-        </p>
-        <div className="flex gap-2 mt-3">
-          <span className="text-[11px] font-medium px-2 py-1 rounded-full bg-slate-100 text-slate-600">
-            {lead.stage ?? lead.status}
-          </span>
-          <span className="text-[11px] font-medium px-2 py-1 rounded-full bg-blue-50 text-blue-700">
-            {lead.audit_stage}
-          </span>
-        </div>
+        {editingLead ? (
+          <div className="space-y-2">
+            {(
+              [
+                ["company_name", "Company"],
+                ["contact_name", "Contact name"],
+                ["contact_email", "Contact email"],
+                ["phone", "Phone"],
+              ] as const
+            ).map(([key, label]) => (
+              <div key={key}>
+                <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-0.5">
+                  {label}
+                </label>
+                <input
+                  value={leadForm[key]}
+                  onChange={(e) => setLeadForm((f) => ({ ...f, [key]: e.target.value }))}
+                  className="w-full text-xs border border-slate-300 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            ))}
+            <div className="flex gap-2 pt-1">
+              <button
+                onClick={saveLead}
+                className="flex-1 text-xs font-medium px-3 py-1.5 rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+              >
+                Save
+              </button>
+              <button
+                onClick={() => setEditingLead(false)}
+                className="text-xs px-3 py-1.5 rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="font-semibold text-slate-900 truncate">{lead.company_name}</h3>
+                <p className="text-xs text-slate-500 mt-1 truncate">
+                  {lead.contact_name} · {lead.contact_email}
+                </p>
+                {lead.phone && <p className="text-xs text-slate-400 mt-0.5">{lead.phone}</p>}
+              </div>
+              <button
+                onClick={() => setEditingLead(true)}
+                title="Edit lead details"
+                className="text-slate-400 hover:text-blue-600 text-sm shrink-0"
+              >
+                ✏️
+              </button>
+            </div>
+            <div className="flex gap-2 mt-3">
+              <span className="text-[11px] font-medium px-2 py-1 rounded-full bg-slate-100 text-slate-600">
+                {lead.stage ?? lead.status}
+              </span>
+              <span className="text-[11px] font-medium px-2 py-1 rounded-full bg-blue-50 text-blue-700">
+                {lead.audit_stage}
+              </span>
+            </div>
+          </>
+        )}
       </div>
 
       <Card title="Pipeline">
