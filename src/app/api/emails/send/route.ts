@@ -18,9 +18,9 @@ function textToHtml(text: string): string {
 }
 
 export async function POST(req: Request) {
+  const payload = await req.json();
   const {
     threadId,
-    leadId,
     toEmail,
     subject,
     bodyText,
@@ -28,7 +28,8 @@ export async function POST(req: Request) {
     quoteId,
     format,
     attachments,
-  } = await req.json();
+  } = payload;
+  let leadId = payload.leadId as string | undefined;
 
   const from = process.env.SMTP_USER ?? "audits@yourdomain.com";
   let quoteSuffix = "";
@@ -98,6 +99,32 @@ export async function POST(req: Request) {
       { error: `SMTP send failed: ${(err as Error).message}` },
       { status: 502 }
     );
+  }
+
+  // Resolve the lead: explicit leadId, or find/create by recipient address
+  // (used by the "New email" composer for brand-new contacts)
+  if (!leadId && toEmail) {
+    const { data: existing } = await supabaseAdmin
+      .from("leads")
+      .select("id")
+      .eq("contact_email", toEmail)
+      .maybeSingle();
+
+    if (existing) {
+      leadId = existing.id;
+    } else {
+      const { data: created } = await supabaseAdmin
+        .from("leads")
+        .insert({
+          company_name: toEmail,
+          contact_name: toEmail,
+          contact_email: toEmail,
+          specs: {},
+        })
+        .select("id")
+        .single();
+      leadId = created?.id;
+    }
   }
 
   // Auto-create a thread if the caller didn't supply one

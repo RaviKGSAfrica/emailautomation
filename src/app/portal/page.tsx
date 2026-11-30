@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import ThreadList from "@/components/ThreadList";
+import ComposeEmail from "@/components/ComposeEmail";
 import ConversationView from "@/components/ConversationView";
 import DealActionPanel from "@/components/DealActionPanel";
 import SignOutButton from "@/components/SignOutButton";
@@ -13,6 +14,7 @@ export default function AuditCrmPortal() {
   const supabase = createClient();
   const [leads, setLeads] = useState<Lead[]>([]);
   const [threads, setThreads] = useState<EmailThread[]>([]);
+  const [composeOpen, setComposeOpen] = useState(false);
   const [messages, setMessages] = useState<EmailMessage[]>([]);
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
   const [selectedThread, setSelectedThread] = useState<EmailThread | null>(null);
@@ -149,6 +151,12 @@ export default function AuditCrmPortal() {
           {syncResult && (
             <span className="text-xs text-slate-300 max-w-xs truncate">{syncResult}</span>
           )}
+          <button
+            onClick={() => setComposeOpen(true)}
+            className="text-sm font-medium px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 transition-colors"
+          >
+            ✉️ New email
+          </button>
           <Link
             href="/dashboard"
             className="text-sm font-medium px-4 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 transition-colors"
@@ -187,6 +195,16 @@ export default function AuditCrmPortal() {
           onLeadUpdated={loadLeads}
         />
       </div>
+
+      <ComposeEmail
+        open={composeOpen}
+        leads={leads}
+        onClose={() => setComposeOpen(false)}
+        onSent={() => {
+          loadLeads();
+          if (selectedThread) loadMessages(selectedThread.id);
+        }}
+      />
     </div>
   );
 }
