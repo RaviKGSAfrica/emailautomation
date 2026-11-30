@@ -5,6 +5,7 @@ import Link from "next/link";
 import ThreadList from "@/components/ThreadList";
 import ConversationView from "@/components/ConversationView";
 import DealActionPanel from "@/components/DealActionPanel";
+import SignOutButton from "@/components/SignOutButton";
 import { createClient } from "@/lib/supabase";
 import type { Lead, EmailThread, EmailMessage } from "@/lib/types";
 
@@ -154,6 +155,7 @@ export default function AuditCrmPortal() {
           >
             Dashboard
           </Link>
+          <SignOutButton />
           <button
             onClick={syncInbox}
             disabled={syncing}

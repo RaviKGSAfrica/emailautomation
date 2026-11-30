@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import SignOutButton from "@/components/SignOutButton";
 import { createClient } from "@/lib/supabase";
 import type { Lead, Quotation } from "@/lib/types";
 
@@ -172,12 +173,15 @@ export default function DashboardPage() {
             <p className="text-[11px] text-slate-400">KGS Africa · Audit CRM</p>
           </div>
         </div>
-        <Link
-          href="/portal"
-          className="text-sm font-medium px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 transition-colors"
-        >
-          Open inbox →
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link
+            href="/portal"
+            className="text-sm font-medium px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 transition-colors"
+          >
+            Open inbox →
+          </Link>
+          <SignOutButton />
+        </div>
       </header>
 
       <main className="max-w-6xl mx-auto p-6 space-y-5">

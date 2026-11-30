@@ -1,7 +1,5 @@
-import Portal from "./portal/page";
-
-export const dynamic = "force-dynamic";
+import { redirect } from "next/navigation";
 
 export default function Home() {
-  return <Portal />;
+  redirect("/portal");
 }
