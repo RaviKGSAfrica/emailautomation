@@ -21,8 +21,11 @@ export interface SyncedEmail {
 }
 
 // Connects to the configured IMAP mailbox (mail.kgsafrica.com:993) and returns
-// the most recent messages in INBOX.
-export async function fetchInboxMessages(limit = 50): Promise<SyncedEmail[]> {
+// messages from the given folder. Pass limit=undefined to fetch the entire folder.
+export async function fetchMailboxMessages(
+  folder = "INBOX",
+  limit?: number
+): Promise<SyncedEmail[]> {
   const client = new ImapFlow({
     host: process.env.IMAP_HOST ?? "mail.kgsafrica.com",
     port: Number(process.env.IMAP_PORT ?? 993),
@@ -38,14 +41,17 @@ export async function fetchInboxMessages(limit = 50): Promise<SyncedEmail[]> {
 
   try {
     await client.connect();
-    const lock = await client.getMailboxLock("INBOX");
+    const lock = await client.getMailboxLock(folder);
     try {
-      const status = await client.status("INBOX", { messages: true });
-      const total = status ? (status.messages ?? 0) : 0;
-      if (total === 0) return [];
+      let range = "1:*";
+      if (limit != null) {
+        const status = await client.status(folder, { messages: true });
+        const total = status ? (status.messages ?? 0) : 0;
+        if (total === 0) return [];
+        range = `${Math.max(1, total - limit + 1)}:*`;
+      }
 
-      const start = Math.max(1, total - limit + 1);
-      for await (const msg of client.fetch(`${start}:*`, { envelope: true, source: true })) {
+      for await (const msg of client.fetch(range, { envelope: true, source: true })) {
         if (!msg.source) continue;
         const parsed = await simpleParser(msg.source);
 
@@ -95,4 +101,8 @@ export async function fetchInboxMessages(limit = 50): Promise<SyncedEmail[]> {
   }
 
   return messages;
+}
+
+export async function fetchInboxMessages(limit = 50): Promise<SyncedEmail[]> {
+  return fetchMailboxMessages("INBOX", limit);
 }
