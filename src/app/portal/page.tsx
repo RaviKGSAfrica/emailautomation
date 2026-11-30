@@ -17,13 +17,27 @@ export default function AuditCrmPortal() {
   const [selectedThread, setSelectedThread] = useState<EmailThread | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncResult, setSyncResult] = useState<string | null>(null);
+  const [lastActivity, setLastActivity] = useState<Record<string, string>>({});
 
   const loadLeads = useCallback(async () => {
-    const { data } = await supabase
-      .from("leads")
-      .select("*")
-      .order("created_at", { ascending: false });
-    setLeads((data as Lead[] | null) ?? []);
+    const [leadsRes, threadsRes] = await Promise.all([
+      supabase.from("leads").select("*").order("created_at", { ascending: false }),
+      supabase.from("email_threads").select("lead_id,last_message_at"),
+    ]);
+    // Latest email activity per lead (inbound + outbound)
+    const map: Record<string, string> = {};
+    for (const t of (threadsRes.data as Pick<EmailThread, "lead_id" | "last_message_at">[] | null) ?? []) {
+      if (!map[t.lead_id] || t.last_message_at > map[t.lead_id]) {
+        map[t.lead_id] = t.last_message_at;
+      }
+    }
+    setLastActivity(map);
+
+    // Sort inbox by most recent email activity
+    const sorted = ((leadsRes.data as Lead[] | null) ?? []).sort(
+      (a, b) => new Date(map[b.id] ?? 0).getTime() - new Date(map[a.id] ?? 0).getTime()
+    );
+    setLeads(sorted);
   }, [supabase]);
 
   const loadThreads = useCallback(
@@ -153,6 +167,7 @@ export default function AuditCrmPortal() {
         <ThreadList
           leads={leads}
           threads={threads}
+          lastActivity={lastActivity}
           selectedLead={selectedLead}
           selectedThread={selectedThread}
           onSelectLead={selectLead}

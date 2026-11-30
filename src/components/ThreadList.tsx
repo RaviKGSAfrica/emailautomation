@@ -5,6 +5,7 @@ import type { Lead, EmailThread } from "@/lib/types";
 interface Props {
   leads: Lead[];
   threads: EmailThread[];
+  lastActivity?: Record<string, string>;
   selectedLead: Lead | null;
   selectedThread: EmailThread | null;
   onSelectLead: (lead: Lead) => void;
@@ -46,6 +47,7 @@ function avatarColor(seed: string) {
 export default function ThreadList({
   leads,
   threads,
+  lastActivity = {},
   selectedLead,
   selectedThread,
   onSelectLead,
@@ -101,6 +103,11 @@ export default function ThreadList({
                 </span>
                 <span className="block truncate text-xs text-slate-500">
                   {lead.contact_email}
+                </span>
+                <span className="block text-[10px] text-slate-400 mt-0.5">
+                  {lastActivity[lead.id]
+                    ? `Last email ${new Date(lastActivity[lead.id]).toLocaleString()}`
+                    : "No emails yet"}
                 </span>
               </span>
             </button>
