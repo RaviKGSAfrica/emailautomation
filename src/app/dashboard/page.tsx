@@ -745,13 +745,19 @@ export default function DashboardPage() {
                   </td>
                   <td className="px-4 py-3 text-slate-600">{lead.contact_name || "—"}</td>
                   <td className="px-4 py-3">
-                    <span
-                      className={`text-[11px] font-medium px-2 py-1 rounded-full capitalize ${
+                    <select
+                      value={lead.status}
+                      onChange={(e) => moveLead(lead.id, e.target.value)}
+                      className={`text-[11px] font-medium px-2 py-1 rounded-full capitalize border-0 cursor-pointer ${
                         STATUS_STYLES[lead.status] ?? "bg-slate-100 text-slate-600"
                       }`}
                     >
-                      {lead.status}
-                    </span>
+                      {STATUS_OPTIONS.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
                   </td>
                   <td className="px-4 py-3">
                     <span className="text-xs text-slate-500">{lead.stage ?? "—"}</span>
