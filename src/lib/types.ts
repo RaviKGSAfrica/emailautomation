@@ -52,6 +52,11 @@ export interface ThreadNote {
   created_at: string;
 }
 
+export interface QuoteItem {
+  description: string;
+  amount: number;
+}
+
 export interface Quotation {
   id: string;
   lead_id: string;
@@ -60,6 +65,7 @@ export interface Quotation {
   currency?: string;
   mandays: number;
   total_amount: number;
+  items?: QuoteItem[];
   status: "DRAFT" | "SENT" | "ACCEPTED" | "REJECTED" | "EXPIRED";
   is_active?: boolean;
   sent_at: string | null;

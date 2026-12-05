@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AttachmentMeta, EmailMessage, EmailThread, Lead, Quotation } from "@/lib/types";
 import { getTemplates, renderTemplate, type TemplateContext } from "@/lib/templates";
 import { createClient } from "@/lib/supabase";
+import { formatZAR } from "@/lib/format";
 import RichTextEditor from "@/components/RichTextEditor";
 
 interface Props {
@@ -92,6 +93,18 @@ export default function ConversationView({ thread, emails, lead, onSent }: Props
     mandays: latestQuote?.mandays,
     totalAmount: latestQuote?.total_amount,
     quoteNumber: latestQuote?.quote_number,
+    quoteDate: latestQuote?.created_at
+      ? new Date(latestQuote.created_at).toLocaleDateString("en-ZA")
+      : undefined,
+    program:
+      (lead?.specs?.requested_scope as string | undefined) ??
+      (lead?.specs?.standards as string[] | undefined)?.join(", ") ??
+      undefined,
+    quoteItems: latestQuote?.items?.length
+      ? latestQuote.items
+          .map((it, i) => `${i + 1}. ${it.description} — ${formatZAR(it.amount)}`)
+          .join("\n")
+      : undefined,
   });
 
   const applyTemplate = (id: string) => {

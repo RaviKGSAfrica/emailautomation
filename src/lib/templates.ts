@@ -15,6 +15,9 @@ export interface TemplateContext {
   totalAmount?: number;
   quoteLink?: string;
   quoteNumber?: string;
+  quoteDate?: string;
+  program?: string;
+  quoteItems?: string;
 }
 
 const TEMPLATES: EmailTemplate[] = [
@@ -38,14 +41,40 @@ KGS Africa`,
     id: "quote-send",
     label: "Send quotation",
     subject: "Quotation {{quoteNumber}} — {{companyName}}",
-    body: `Hi {{contactName}},
+    body: `Dear {{contactName}} Ji,
 
-Please find below our quotation for the audit engagement:
+In reference to the discussion with our representative, the formal proposal is being mailed herewith for your kind consideration.
 
-{{#quoteDetails}}Quote: {{quoteNumber}}{{#totalAmount}} | R {{totalAmount}}{{/totalAmount}}
-{{/quoteDetails}}To approve this quotation, simply reply to this email and we'll get the audit scheduled.
+Program: {{program}}
 
-If you have any questions or would like to adjust the scope, just reply to this email.
+{{#quoteItems}}{{quoteItems}}
+
+{{/quoteItems}}Total cost (R): {{totalAmount}}
+
+1. Year 1 - Documentation, Implementation and Support
+   - ISO 9001 IQA Training
+   - Preparation of Documentation & Implementation
+   - Preparation of Quality Policy and guide management on policy commitments and standard requirements
+   - Context and Risk Assessment
+   - Process for Quality Management system
+   - Process for management system documentation and control
+   - Preparation of Objectives & Targets and Action Plans
+   - Preparation of Work Instructions, internal audit checklist, NC and Corrective action report format, and any other document needed for effective implementation of QMS
+   - Implementation of QMS
+   - Shadow Audit
+   - Support during Certification Audit
+
+2. Annual Support:
+   - Training
+   - Internal Audit
+   - MRM
+   - NC's Closure Support
+
+The above-mentioned cost excludes Govt. applicable taxes (presently @ 18%), which shall be borne by you.
+
+Pl. Note: The travel expense, stay arrangement etc for the faculty trainers will be borne on actual basis.
+
+We look forward to working with {{companyName}} as your partner for achieving targets and excellence in your products, processes and people.
 
 Best regards,
 Audit Team
@@ -102,6 +131,7 @@ function render(template: string, ctx: TemplateContext): string {
   const sections: Record<string, boolean> = {
     "#standards": !!ctx.standards?.length,
     "#quoteDetails": !!(ctx.quoteNumber || ctx.totalAmount),
+    "#quoteItems": !!ctx.quoteItems,
     "#mandays": ctx.mandays != null,
     "#totalAmount": ctx.totalAmount != null,
     "#quoteLink": !!ctx.quoteLink,
@@ -117,6 +147,9 @@ function render(template: string, ctx: TemplateContext): string {
     totalAmount: ctx.totalAmount != null ? ctx.totalAmount.toLocaleString() : "",
     quoteLink: ctx.quoteLink ?? "",
     quoteNumber: ctx.quoteNumber ?? "",
+    quoteDate: ctx.quoteDate ?? new Date().toLocaleDateString("en-ZA"),
+    program: ctx.program ?? "",
+    quoteItems: ctx.quoteItems ?? "",
   };
 
   // Resolve sections first (keep inner content only when flag is true)

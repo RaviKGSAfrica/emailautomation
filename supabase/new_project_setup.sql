@@ -78,6 +78,7 @@ create table if not exists public.quotations (
   currency text not null default 'USD',
   mandays integer not null default 0,
   total_amount numeric(12, 2) not null default 0,
+  items jsonb not null default '[]'::jsonb,
   status text not null default 'DRAFT'
     check (status in ('DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED')),
   is_active boolean not null default false,
@@ -257,3 +258,7 @@ begin
     end if;
   end loop;
 end $$;
+
+-- Line items on quotations (added after initial release — idempotent)
+alter table public.quotations
+  add column if not exists items jsonb not null default '[]'::jsonb;
