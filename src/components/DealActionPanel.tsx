@@ -25,7 +25,7 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
 }
 
 const ENQUIRY_TYPES = ["Audit", "Training", "Others"] as const;
-const YEAR_LABELS = ["YEAR 1", "YEAR 2", "YEAR 3"] as const;
+const ITEM_LABELS = ["YEAR 1", "YEAR 2", "YEAR 3", "TRAINING", "OTHERS"] as const;
 
 // Manually captured audit details — stored in leads.specs, feeds {{standards}}
 // etc. in email templates.
@@ -47,11 +47,11 @@ interface QuoteDraft {
 const emptyDraft = (): QuoteDraft => ({
   standard: "",
   enquiryType: "Audit",
-  years: ["", "", ""],
+  years: ["", "", "", "", ""],
 });
 
 function draftPayload(d: QuoteDraft) {
-  const items = YEAR_LABELS.map((description, i) => ({
+  const items = ITEM_LABELS.map((description, i) => ({
     description,
     amount: Number(d.years[i]) || 0,
   }));
@@ -62,7 +62,7 @@ function draftFromQuote(q: Quotation): QuoteDraft {
   return {
     standard: q.standard ?? "",
     enquiryType: q.enquiry_type ?? "Audit",
-    years: YEAR_LABELS.map((label) => {
+    years: ITEM_LABELS.map((label) => {
       const it = q.items?.find((x) => x.description.toUpperCase() === label);
       return it ? String(it.amount) : "";
     }),
@@ -101,7 +101,7 @@ function QuoteEditor({
           </option>
         ))}
       </select>
-      {YEAR_LABELS.map((label, i) => (
+      {ITEM_LABELS.map((label, i) => (
         <div key={label} className="flex items-center gap-2">
           <span className="w-14 shrink-0 text-[11px] font-semibold text-slate-500">
             {label}
@@ -244,10 +244,19 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
     );
   }
 
-  const updatePipeline = async (status: Lead["status"], stage?: string) => {
+  const updatePipeline = async (status: Lead["status"]) => {
+    // Keep the lifecycle stage in sync so template gating, dashboard
+    // stage column and quote automation all reflect the manual move.
+    const stage = {
+      new: "NEW",
+      qualified: "NEW",
+      quoted: "QUOTED",
+      won: "CERTIFIED",
+      lost: "LOST",
+    }[status];
     const { error } = await supabase
       .from("leads")
-      .update({ status, ...(stage ? { stage } : {}) })
+      .update({ status, stage })
       .eq("id", lead.id);
     if (error) alert(`Could not update pipeline: ${error.message}`);
     onLeadUpdated();
