@@ -248,6 +248,38 @@ export default function DashboardPage() {
     return { months: fmt(byMonth), years: fmt(byYear) };
   }, [chosenQuotes]);
 
+  // ---- Quotes & wins by standard and enquiry type ------------------------
+  const quoteBreakdown = useMemo(() => {
+    interface Bucket {
+      count: number;
+      value: number;
+      accepted: number;
+      acceptedValue: number;
+    }
+    const bump = (map: Map<string, Bucket>, key: string, q: Quotation) => {
+      const cur = map.get(key) ?? { count: 0, value: 0, accepted: 0, acceptedValue: 0 };
+      cur.count++;
+      cur.value += Number(q.total_amount || 0);
+      if (q.status === "ACCEPTED") {
+        cur.accepted++;
+        cur.acceptedValue += Number(q.total_amount || 0);
+      }
+      map.set(key, cur);
+    };
+    const byStandard = new Map<string, Bucket>();
+    const byType = new Map<string, Bucket>();
+    for (const q of chosenQuotes) {
+      if (q.status === "DRAFT") continue;
+      bump(byStandard, q.standard?.trim() || "(no standard)", q);
+      bump(byType, q.enquiry_type?.trim() || "(no type)", q);
+    }
+    const toRows = (m: Map<string, Bucket>) =>
+      [...m.entries()]
+        .map(([label, v]) => ({ label, ...v }))
+        .sort((a, b) => b.value - a.value);
+    return { standards: toRows(byStandard), types: toRows(byType) };
+  }, [chosenQuotes]);
+
   // ---- Pipeline board: leads grouped by status, movable via dropdown ----
   const board = useMemo(() => {
     const map = new Map<string, Lead[]>();
@@ -413,6 +445,55 @@ export default function DashboardPage() {
                           )}
                         </span>
                         <span className="font-semibold text-slate-800 shrink-0">
+                          {formatZAR(r.value)}
+                        </span>
+                      </div>
+                    ))}
+                    {rows.length === 0 && (
+                      <p className="text-xs text-slate-400">No quotations</p>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Quotes & wins by standard / enquiry type */}
+        {(quoteBreakdown.standards.length > 0 || quoteBreakdown.types.length > 0) && (
+          <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-3">
+              Quotes & wins by standard / type
+            </h3>
+            <div className="grid sm:grid-cols-2 gap-4">
+              {(
+                [
+                  ["By standard", quoteBreakdown.standards],
+                  ["By enquiry type", quoteBreakdown.types],
+                ] as const
+              ).map(([title, rows]) => (
+                <div key={title}>
+                  <div className="text-xs font-semibold text-slate-500 mb-1.5">{title}</div>
+                  <div className="space-y-1">
+                    {rows.map((r) => (
+                      <div
+                        key={r.label}
+                        className="flex items-center justify-between gap-2 text-xs border-b border-slate-50 pb-1"
+                      >
+                        <span className="font-medium text-slate-700 flex-1 truncate">
+                          {r.label}
+                        </span>
+                        <span className="text-slate-500 shrink-0">
+                          {r.count} ·{" "}
+                          {r.accepted > 0 ? (
+                            <span className="text-emerald-600">
+                              {r.accepted} won ({formatZAR(r.acceptedValue)})
+                            </span>
+                          ) : (
+                            "0 won"
+                          )}
+                        </span>
+                        <span className="font-semibold text-slate-800 shrink-0 w-24 text-right">
                           {formatZAR(r.value)}
                         </span>
                       </div>
