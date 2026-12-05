@@ -42,7 +42,7 @@ KGS Africa`,
 
 Please find below our quotation for the audit engagement:
 
-{{#quoteDetails}}Quote: {{quoteNumber}}{{#mandays}} | {{mandays}} man-days{{/mandays}}{{#totalAmount}} | ${"$"}{{totalAmount}}{{/totalAmount}}
+{{#quoteDetails}}Quote: {{quoteNumber}}{{#totalAmount}} | R {{totalAmount}}{{/totalAmount}}
 {{/quoteDetails}}To approve this quotation, simply reply to this email and we'll get the audit scheduled.
 
 If you have any questions or would like to adjust the scope, just reply to this email.

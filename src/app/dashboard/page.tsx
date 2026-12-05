@@ -5,6 +5,7 @@ import Link from "next/link";
 import SignOutButton from "@/components/SignOutButton";
 import { createClient } from "@/lib/supabase";
 import type { Lead, Quotation } from "@/lib/types";
+import { formatZAR } from "@/lib/format";
 
 interface QuoteEvent {
   id: string;
@@ -240,7 +241,7 @@ export default function DashboardPage() {
               Total quoted
             </div>
             <div className="text-2xl font-bold text-slate-900 mt-1">
-              ${analytics.totalQuoted.toLocaleString()}
+              {formatZAR(analytics.totalQuoted)}
             </div>
             <div className="text-xs text-slate-400 mt-0.5">
               {chosenQuotes.filter((q) => q.status !== "DRAFT").length} client quotes counted
@@ -262,7 +263,7 @@ export default function DashboardPage() {
               Avg accepted deal
             </div>
             <div className="text-2xl font-bold text-slate-900 mt-1">
-              {analytics.avgDeal != null ? `$${Math.round(analytics.avgDeal).toLocaleString()}` : "—"}
+              {analytics.avgDeal != null ? formatZAR(Math.round(analytics.avgDeal)) : "—"}
             </div>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -270,12 +271,11 @@ export default function DashboardPage() {
               Open pipeline value
             </div>
             <div className="text-2xl font-bold text-slate-900 mt-1">
-              ${
+              {formatZAR(
                 chosenQuotes
                   .filter((q) => q.status === "SENT")
                   .reduce((s, q) => s + Number(q.total_amount || 0), 0)
-                  .toLocaleString()
-              }
+              )}
             </div>
             <div className="text-xs text-slate-400 mt-0.5">
               {chosenQuotes.filter((q) => q.status === "SENT").length} awaiting response
@@ -304,7 +304,7 @@ export default function DashboardPage() {
                       />
                     </div>
                     <span className="w-24 shrink-0 text-right text-xs font-semibold text-slate-700">
-                      ${value.toLocaleString()}
+                      {formatZAR(value)}
                     </span>
                   </div>
                 );
@@ -532,7 +532,7 @@ export default function DashboardPage() {
                         {lead?.company_name ?? "—"}
                       </td>
                       <td className="px-4 py-2.5 text-slate-700">
-                        ${Number(q.total_amount).toLocaleString()}
+                        {formatZAR(q.total_amount)}
                       </td>
                       <td className="px-4 py-2.5">
                         <span

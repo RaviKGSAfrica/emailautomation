@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase";
 import type { Audit, EmailThread, Lead, Quotation, ThreadNote } from "@/lib/types";
+import { formatZAR } from "@/lib/format";
 
 interface Props {
   lead: Lead | null;
@@ -29,7 +30,6 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
   const [quotes, setQuotes] = useState<Quotation[]>([]);
   const [audits, setAudits] = useState<Audit[]>([]);
   const [amount, setAmount] = useState("0");
-  const [mandays, setMandays] = useState("1");
   const [notes, setNotes] = useState<ThreadNote[]>([]);
   const [noteBody, setNoteBody] = useState("");
   const [editingLead, setEditingLead] = useState(false);
@@ -152,8 +152,8 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
     await supabase.from("quotations").insert({
       lead_id: lead.id,
       quote_number: quoteNumber,
-      currency: "USD",
-      mandays: Number(mandays) || 0,
+      currency: "ZAR",
+      mandays: 0,
       total_amount: Number(amount) || 0,
     });
     setAmount("0");
@@ -349,7 +349,7 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
                 </button>
               )}
               <div className="text-slate-600 mt-1">
-                {q.mandays} man-days · ${Number(q.total_amount).toLocaleString()}
+                {formatZAR(q.total_amount)}
               </div>
               {q.status === "SENT" && q.approval_token && (
                 <div className="mt-1.5 text-[10px] text-blue-600 break-all font-mono">
@@ -364,17 +364,10 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
             <div className="flex gap-2">
               <input
                 type="number"
-                value={mandays}
-                onChange={(e) => setMandays(e.target.value)}
-                placeholder="Man-days"
-                className="w-1/2 text-xs border border-slate-300 rounded-lg px-2 py-1.5"
-              />
-              <input
-                type="number"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                placeholder="Total $"
-                className="w-1/2 text-xs border border-slate-300 rounded-lg px-2 py-1.5"
+                placeholder="Amount (ZAR)"
+                className="w-full text-xs border border-slate-300 rounded-lg px-2 py-1.5"
               />
             </div>
             <button

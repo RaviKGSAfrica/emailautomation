@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase";
 import { sendSmtpEmail, composeRawEmail } from "@/lib/mailer";
 import { uploadAttachment, type AttachmentMeta } from "@/lib/storage";
+import { formatZAR } from "@/lib/format";
 
 interface IncomingAttachment {
   name: string;
@@ -46,7 +47,7 @@ export async function POST(req: Request) {
       .single();
 
     if (quote) {
-      quoteSuffix = `\n\n---\nQuotation ${quote.quote_number}: ${quote.mandays} man-days | $${quote.total_amount}\nTo approve, simply reply to this email and we'll schedule your audit.`;
+      quoteSuffix = `\n\n---\nQuotation ${quote.quote_number}: ${formatZAR(quote.total_amount)}\nTo approve, simply reply to this email and we'll schedule your audit.`;
     }
 
     if (leadId) {
