@@ -18,6 +18,7 @@ export interface EmailThread {
   id: string;
   lead_id: string;
   subject: string;
+  client_name?: string | null;
   last_message_at: string;
   created_at: string;
 }
@@ -66,6 +67,8 @@ export interface Quotation {
   mandays: number;
   total_amount: number;
   items?: QuoteItem[];
+  standard?: string | null;
+  enquiry_type?: string | null;
   status: "DRAFT" | "SENT" | "ACCEPTED" | "REJECTED" | "EXPIRED";
   is_active?: boolean;
   sent_at: string | null;

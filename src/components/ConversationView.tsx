@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { AttachmentMeta, EmailMessage, EmailThread, Lead, Quotation } from "@/lib/types";
-import { getTemplates, renderTemplate, type TemplateContext } from "@/lib/templates";
+import { getTemplatesForLead, renderTemplate, type TemplateContext } from "@/lib/templates";
 import { createClient } from "@/lib/supabase";
 import { formatZAR } from "@/lib/format";
 import RichTextEditor from "@/components/RichTextEditor";
@@ -52,7 +52,7 @@ export default function ConversationView({ thread, emails, lead, onSent }: Props
   const [outgoingFiles, setOutgoingFiles] = useState<OutgoingAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const templates = getTemplates();
+  const templates = getTemplatesForLead(lead);
 
   useEffect(() => {
     setSubject(thread ? `Re: ${thread.subject}` : "");
@@ -105,6 +105,11 @@ export default function ConversationView({ thread, emails, lead, onSent }: Props
           .map((it, i) => `${i + 1}. ${it.description} — ${formatZAR(it.amount)}`)
           .join("\n")
       : undefined,
+    standard:
+      latestQuote?.standard ??
+      (lead?.specs?.standards as string[] | undefined)?.join(", ") ??
+      (lead?.specs?.requested_scope as string | undefined),
+    enquiryType: latestQuote?.enquiry_type ?? undefined,
   });
 
   const applyTemplate = (id: string) => {
@@ -272,6 +277,9 @@ export default function ConversationView({ thread, emails, lead, onSent }: Props
               className="text-sm border border-slate-300 rounded-lg px-2 py-1.5 bg-white flex-1"
             >
               <option value="">Insert template…</option>
+              {templates.length === 0 && (
+                <option disabled>No templates for this stage</option>
+              )}
               {templates.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.label}

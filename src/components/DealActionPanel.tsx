@@ -24,66 +24,97 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
   );
 }
 
-interface DraftItem {
-  description: string;
-  amount: string;
+const ENQUIRY_TYPES = ["Audit", "Training", "Others"] as const;
+const YEAR_LABELS = ["YEAR 1", "YEAR 2", "YEAR 3"] as const;
+
+// Manually captured audit details — stored in leads.specs, feeds {{standards}}
+// etc. in email templates.
+const SPEC_FIELDS = [
+  { key: "standards", label: "Standards", placeholder: "ISO 9001:2015, ISO 14001" },
+  { key: "requested_scope", label: "Scope", placeholder: "Certification audit" },
+  { key: "employee_count", label: "Employees", placeholder: "85" },
+  { key: "preferred_window", label: "Preferred window", placeholder: "Next quarter" },
+  { key: "urgency", label: "Urgency", placeholder: "low / medium / high" },
+  { key: "industry", label: "Industry", placeholder: "Manufacturing" },
+] as const;
+
+interface QuoteDraft {
+  standard: string;
+  enquiryType: string;
+  years: string[];
 }
 
-const emptyItem = (): DraftItem => ({ description: "", amount: "" });
+const emptyDraft = (): QuoteDraft => ({
+  standard: "",
+  enquiryType: "Audit",
+  years: ["", "", ""],
+});
 
-function toItems(drafts: DraftItem[]) {
-  return drafts
-    .map((d) => ({
-      description: d.description.trim(),
-      amount: Number(d.amount) || 0,
-    }))
-    .filter((d) => d.description || d.amount > 0);
+function draftPayload(d: QuoteDraft) {
+  const items = YEAR_LABELS.map((description, i) => ({
+    description,
+    amount: Number(d.years[i]) || 0,
+  }));
+  return { items, total_amount: items.reduce((s, i) => s + i.amount, 0) };
 }
 
-function ItemRows({
-  items,
+function draftFromQuote(q: Quotation): QuoteDraft {
+  return {
+    standard: q.standard ?? "",
+    enquiryType: q.enquiry_type ?? "Audit",
+    years: YEAR_LABELS.map((label) => {
+      const it = q.items?.find((x) => x.description.toUpperCase() === label);
+      return it ? String(it.amount) : "";
+    }),
+  };
+}
+
+function QuoteEditor({
+  draft,
   onChange,
 }: {
-  items: DraftItem[];
-  onChange: (items: DraftItem[]) => void;
+  draft: QuoteDraft;
+  onChange: (d: QuoteDraft) => void;
 }) {
-  const total = items.reduce((s, i) => s + (Number(i.amount) || 0), 0);
-  const set = (idx: number, patch: Partial<DraftItem>) =>
-    onChange(items.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
+  const total = draft.years.reduce((s, y) => s + (Number(y) || 0), 0);
+  const setYear = (idx: number, value: string) => {
+    const years = [...draft.years];
+    years[idx] = value;
+    onChange({ ...draft, years });
+  };
   return (
     <div className="space-y-1.5">
-      {items.map((it, idx) => (
-        <div key={idx} className="flex gap-1.5">
-          <input
-            value={it.description}
-            onChange={(e) => set(idx, { description: e.target.value })}
-            placeholder="Line item description"
-            className="flex-1 min-w-0 text-xs border border-slate-300 rounded-lg px-2 py-1.5"
-          />
+      <input
+        value={draft.standard}
+        onChange={(e) => onChange({ ...draft, standard: e.target.value })}
+        placeholder="Standard (e.g. ISO 9001:2026)"
+        className="w-full text-xs border border-slate-300 rounded-lg px-2 py-1.5"
+      />
+      <select
+        value={draft.enquiryType}
+        onChange={(e) => onChange({ ...draft, enquiryType: e.target.value })}
+        className="w-full text-xs border border-slate-300 rounded-lg px-2 py-1.5 bg-white"
+      >
+        {ENQUIRY_TYPES.map((t) => (
+          <option key={t} value={t}>
+            {t}
+          </option>
+        ))}
+      </select>
+      {YEAR_LABELS.map((label, i) => (
+        <div key={label} className="flex items-center gap-2">
+          <span className="w-14 shrink-0 text-[11px] font-semibold text-slate-500">
+            {label}
+          </span>
           <input
             type="number"
-            value={it.amount}
-            onChange={(e) => set(idx, { amount: e.target.value })}
-            placeholder="Amount"
-            className="w-24 text-xs border border-slate-300 rounded-lg px-2 py-1.5"
+            value={draft.years[i] ?? ""}
+            onChange={(e) => setYear(i, e.target.value)}
+            placeholder="Amount (ZAR)"
+            className="flex-1 min-w-0 text-xs border border-slate-300 rounded-lg px-2 py-1.5"
           />
-          {items.length > 1 && (
-            <button
-              onClick={() => onChange(items.filter((_, i) => i !== idx))}
-              className="text-slate-400 hover:text-red-500 text-sm px-1"
-              title="Remove item"
-            >
-              ×
-            </button>
-          )}
         </div>
       ))}
-      <button
-        onClick={() => onChange([...items, emptyItem()])}
-        className="text-[11px] text-blue-600 hover:underline"
-      >
-        + Add line item
-      </button>
       <div className="text-xs font-semibold text-slate-700 pt-1 border-t border-slate-200">
         Total: {formatZAR(total)}
       </div>
@@ -95,12 +126,16 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
   const supabase = createClient();
   const [quotes, setQuotes] = useState<Quotation[]>([]);
   const [audits, setAudits] = useState<Audit[]>([]);
-  const [newItems, setNewItems] = useState<DraftItem[]>([emptyItem()]);
+  const [draft, setDraft] = useState<QuoteDraft>(emptyDraft());
   const [notes, setNotes] = useState<ThreadNote[]>([]);
   const [noteBody, setNoteBody] = useState("");
   const [editingLead, setEditingLead] = useState(false);
-  const [editingQuoteId, setEditingQuoteId] = useState<string | null>(null);
-  const [editItems, setEditItems] = useState<DraftItem[]>([emptyItem()]);
+  const [editingQuote, setEditingQuote] = useState<{
+    id: string;
+    draft: QuoteDraft;
+  } | null>(null);
+  const [specForm, setSpecForm] = useState<Record<string, string>>({});
+  const [threadClientName, setThreadClientName] = useState("");
   const [leadForm, setLeadForm] = useState({
     company_name: "",
     contact_name: "",
@@ -129,6 +164,19 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
   }, [lead, supabase]);
 
   useEffect(() => {
+    setThreadClientName(thread?.client_name ?? "");
+  }, [thread?.id, thread?.client_name]);
+
+  const saveThreadClientName = async () => {
+    if (!thread) return;
+    const name = threadClientName.trim();
+    await supabase
+      .from("email_threads")
+      .update({ client_name: name || null })
+      .eq("id", thread.id);
+  };
+
+  useEffect(() => {
     setEditingLead(false);
     if (lead) {
       setLeadForm({
@@ -137,6 +185,15 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
         contact_email: lead.contact_email ?? "",
         phone: lead.phone ?? "",
       });
+      const specs = (lead.specs ?? {}) as Record<string, unknown>;
+      setSpecForm(
+        Object.fromEntries(
+          SPEC_FIELDS.map((f) => [
+            f.key,
+            Array.isArray(specs[f.key]) ? (specs[f.key] as unknown[]).join(", ") : String(specs[f.key] ?? ""),
+          ])
+        )
+      );
     }
   }, [lead?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -212,18 +269,18 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
       .toString(36)
       .slice(2, 8)
       .toUpperCase()}`;
-    const items = toItems(newItems);
-    if (!items.length) return;
-    const total = items.reduce((s, i) => s + i.amount, 0);
+    const { items, total_amount } = draftPayload(draft);
     await supabase.from("quotations").insert({
       lead_id: lead.id,
       quote_number: quoteNumber,
       currency: "ZAR",
       mandays: 0,
-      total_amount: total,
+      total_amount,
       items,
+      standard: draft.standard.trim() || null,
+      enquiry_type: draft.enquiryType || null,
     });
-    setNewItems([emptyItem()]);
+    setDraft(emptyDraft());
     const { data } = await supabase
       .from("quotations")
       .select("*")
@@ -232,25 +289,52 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
     setQuotes((data as Quotation[] | null) ?? []);
   };
 
-  const saveQuoteEdit = async (quoteId: string) => {
-    const items = toItems(editItems);
-    if (!items.length) return;
-    const total = items.reduce((s, i) => s + i.amount, 0);
+  const saveQuoteEdit = async () => {
+    if (!editingQuote) return;
+    const { items, total_amount } = draftPayload(editingQuote.draft);
     await supabase
       .from("quotations")
-      .update({ items, total_amount: total, currency: "ZAR" })
-      .eq("id", quoteId);
-    setEditingQuoteId(null);
+      .update({
+        items,
+        total_amount,
+        currency: "ZAR",
+        standard: editingQuote.draft.standard.trim() || null,
+        enquiry_type: editingQuote.draft.enquiryType || null,
+      })
+      .eq("id", editingQuote.id);
+    setEditingQuote(null);
     const { data } = await supabase
       .from("quotations")
       .select("*")
       .eq("lead_id", lead.id)
       .order("created_at", { ascending: false });
     setQuotes((data as Quotation[] | null) ?? []);
+  };
+
+  const saveSpecs = async () => {
+    if (!lead) return;
+    const specs: Record<string, unknown> = { ...((lead.specs ?? {}) as Record<string, unknown>) };
+    for (const f of SPEC_FIELDS) {
+      const v = (specForm[f.key] ?? "").trim();
+      if (!v) {
+        delete specs[f.key];
+      } else if (f.key === "standards") {
+        specs[f.key] = v.split(",").map((s) => s.trim()).filter(Boolean);
+      } else if (f.key === "employee_count") {
+        specs[f.key] = Number(v) || v;
+      } else {
+        specs[f.key] = v;
+      }
+    }
+    await supabase.from("leads").update({ specs }).eq("id", lead.id);
+    onLeadUpdated();
   };
 
   const specs = lead.specs ?? {};
-  const specEntries = Object.entries(specs).filter(([, v]) => v != null && v !== "");
+  const managedKeys = new Set<string>(SPEC_FIELDS.map((f) => f.key));
+  const specEntries = Object.entries(specs).filter(
+    ([k, v]) => !managedKeys.has(k) && v != null && v !== ""
+  );
 
   return (
     <aside className="w-80 shrink-0 border-l border-slate-200 bg-slate-50 overflow-y-auto p-4 space-y-4">
@@ -314,7 +398,38 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
               <span className="text-[11px] font-medium px-2 py-1 rounded-full bg-slate-100 text-slate-600">
                 {lead.stage ?? lead.status}
               </span>
+              {thread?.client_name && (
+                <span className="text-[11px] font-medium px-2 py-1 rounded-full bg-violet-100 text-violet-700">
+                  {thread.client_name}
+                </span>
+              )}
             </div>
+            {thread && (
+              <div className="mt-3 pt-3 border-t border-slate-100">
+                <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-0.5">
+                  Client name (this conversation)
+                </label>
+                <div className="flex gap-1.5">
+                  <input
+                    value={threadClientName}
+                    onChange={(e) => setThreadClientName(e.target.value)}
+                    onBlur={saveThreadClientName}
+                    onKeyDown={(e) => e.key === "Enter" && saveThreadClientName()}
+                    placeholder={lead.company_name || "Client name"}
+                    className="flex-1 min-w-0 text-xs border border-slate-300 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <button
+                    onClick={saveThreadClientName}
+                    className="text-[10px] font-medium px-2 py-1 rounded-md bg-slate-700 text-white hover:bg-slate-600 shrink-0"
+                  >
+                    Set
+                  </button>
+                </div>
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Applies to this thread only — new replies with the same subject keep it.
+                </p>
+              </div>
+            )}
           </>
         )}
       </div>
@@ -337,11 +452,32 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
         </div>
       </Card>
 
-      <Card title="Extracted specs">
-        {specEntries.length === 0 ? (
-          <p className="text-xs text-slate-400">No specs extracted yet</p>
-        ) : (
-          <dl className="space-y-1.5">
+      <Card title="Audit details">
+        <div className="space-y-2">
+          {SPEC_FIELDS.map((f) => (
+            <div key={f.key}>
+              <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-0.5">
+                {f.label}
+              </label>
+              <input
+                value={specForm[f.key] ?? ""}
+                onChange={(e) =>
+                  setSpecForm((s) => ({ ...s, [f.key]: e.target.value }))
+                }
+                placeholder={f.placeholder}
+                className="w-full text-xs border border-slate-300 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+          ))}
+          <button
+            onClick={saveSpecs}
+            className="w-full text-xs font-medium px-3 py-1.5 rounded-lg bg-slate-800 text-white hover:bg-slate-700"
+          >
+            Save details
+          </button>
+        </div>
+        {specEntries.length > 0 && (
+          <dl className="space-y-1.5 mt-3 pt-3 border-t border-slate-100">
             {specEntries.map(([k, v]) => (
               <div key={k} className="flex justify-between gap-2 text-xs">
                 <dt className="text-slate-500 capitalize">{k.replace(/_/g, " ")}</dt>
@@ -411,18 +547,26 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
                   ✓ Mark accepted (client replied)
                 </button>
               )}
-              {editingQuoteId === q.id ? (
+              {(q.standard || q.enquiry_type) && (
+                <div className="text-[11px] text-slate-500 mt-1">
+                  {[q.standard, q.enquiry_type].filter(Boolean).join(" · ")}
+                </div>
+              )}
+              {editingQuote?.id === q.id ? (
                 <div className="mt-2 space-y-1.5">
-                  <ItemRows items={editItems} onChange={setEditItems} />
+                  <QuoteEditor
+                    draft={editingQuote.draft}
+                    onChange={(d) => setEditingQuote({ id: q.id, draft: d })}
+                  />
                   <div className="flex gap-1.5">
                     <button
-                      onClick={() => saveQuoteEdit(q.id)}
+                      onClick={saveQuoteEdit}
                       className="text-[10px] font-medium px-2 py-1 rounded bg-blue-600 text-white hover:bg-blue-700"
                     >
                       Save
                     </button>
                     <button
-                      onClick={() => setEditingQuoteId(null)}
+                      onClick={() => setEditingQuote(null)}
                       className="text-[10px] px-2 py-1 rounded border border-slate-300 text-slate-600"
                     >
                       Cancel
@@ -445,17 +589,7 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
                     <span className="font-semibold">{formatZAR(q.total_amount)}</span>
                     {q.status !== "ACCEPTED" && (
                       <button
-                        onClick={() => {
-                          setEditingQuoteId(q.id);
-                          setEditItems(
-                            q.items?.length
-                              ? q.items.map((it) => ({
-                                  description: it.description,
-                                  amount: String(it.amount),
-                                }))
-                              : [{ description: "", amount: String(q.total_amount ?? "") }]
-                          );
-                        }}
+                        onClick={() => setEditingQuote({ id: q.id, draft: draftFromQuote(q) })}
                         title="Edit quote"
                         className="text-slate-400 hover:text-blue-600 text-[10px]"
                       >
@@ -475,7 +609,7 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
         </div>
         {thread && (
           <div className="mt-3 space-y-2">
-            <ItemRows items={newItems} onChange={setNewItems} />
+            <QuoteEditor draft={draft} onChange={setDraft} />
             <button
               onClick={createQuote}
               className="w-full text-xs font-medium px-3 py-2 rounded-lg bg-slate-800 text-white hover:bg-slate-700"

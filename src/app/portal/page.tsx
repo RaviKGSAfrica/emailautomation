@@ -157,12 +157,20 @@ export default function AuditCrmPortal() {
           loadLeads();
         }
       )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "email_threads" },
+        () => {
+          loadLeads();
+          if (selectedLead) loadThreads(selectedLead.id);
+        }
+      )
       .subscribe();
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [supabase, selectedThread, loadLeads, loadMessages]);
+  }, [supabase, selectedThread, selectedLead, loadLeads, loadMessages, loadThreads]);
 
   useEffect(() => {
     if (selectedLead) loadThreads(selectedLead.id);
@@ -182,6 +190,106 @@ export default function AuditCrmPortal() {
     setThreads([]);
     setMessages([]);
     setSelectedThread(null);
+  };
+
+  // FK cascades remove threads → messages/notes, and lead → quotes/audits.
+  const deleteLead = async (lead: Lead) => {
+    const name = lead.company_name || lead.contact_email || "this lead";
+    if (
+      !confirm(
+        `Delete "${name}" and ALL linked records (conversations, emails, notes, quotations, audits)? This cannot be undone.`
+      )
+    )
+      return;
+    const res = await fetch("/api/threads/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ leadId: lead.id }),
+    });
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      alert(`Delete failed: ${j.error ?? res.status}`);
+      return;
+    }
+    if (selectedLead?.id === lead.id) {
+      setSelectedLead(null);
+      setThreads([]);
+      setMessages([]);
+      setSelectedThread(null);
+    }
+    await loadLeads();
+  };
+
+  const deleteLeadsBulk = async (items: Lead[]) => {
+    if (
+      !confirm(
+        `Delete ${items.length} lead(s) and ALL linked records (conversations, emails, notes, quotations, audits)? This cannot be undone.`
+      )
+    )
+      return;
+    const res = await fetch("/api/threads/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ leadIds: items.map((l) => l.id) }),
+    });
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      alert(`Delete failed: ${j.error ?? res.status}`);
+      return;
+    }
+    if (selectedLead && items.some((l) => l.id === selectedLead.id)) {
+      setSelectedLead(null);
+      setThreads([]);
+      setMessages([]);
+      setSelectedThread(null);
+    }
+    await loadLeads();
+  };
+
+  const deleteThread = async (thread: EmailThread) => {
+    const isOnlyThread = threads.length <= 1;
+    if (
+      !confirm(
+        `Delete this conversation and all its messages/notes?${
+          isOnlyThread
+            ? " This is the only conversation — the lead record (and its quotations/audits) will also be removed."
+            : ""
+        }`
+      )
+    )
+      return;
+    const res = await fetch("/api/threads/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ threadId: thread.id }),
+    });
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      alert(`Delete failed: ${j.error ?? res.status}`);
+      return;
+    }
+    if (isOnlyThread) {
+      // Thread delete already removed it; now remove the empty lead too
+      await fetch("/api/threads/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leadId: thread.lead_id }),
+      });
+      if (selectedLead?.id === thread.lead_id) {
+        setSelectedLead(null);
+        setThreads([]);
+        setMessages([]);
+        setSelectedThread(null);
+      }
+      await loadLeads();
+    } else {
+      const remaining = threads.filter((t) => t.id !== thread.id);
+      setThreads(remaining);
+      if (selectedThread?.id === thread.id) {
+        setSelectedThread(remaining[0] ?? null);
+        setMessages([]);
+      }
+    }
   };
 
   return (
@@ -237,6 +345,9 @@ export default function AuditCrmPortal() {
           selectedThread={selectedThread}
           onSelectLead={selectLead}
           onSelectThread={setSelectedThread}
+          onDeleteLead={deleteLead}
+          onDeleteThread={deleteThread}
+          onDeleteLeads={deleteLeadsBulk}
         />
         <ConversationView
           thread={selectedThread}

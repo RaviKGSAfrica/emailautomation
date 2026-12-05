@@ -29,6 +29,7 @@ export async function POST(req: Request) {
     quoteId,
     format,
     attachments,
+    saveOnly,
   } = payload;
   let leadId = payload.leadId as string | undefined;
 
@@ -38,7 +39,8 @@ export async function POST(req: Request) {
   // If attaching a quote, mark it SENT and append the details.
   // NOTE: no links of any kind are included in outbound emails —
   // clients approve by replying. Nothing in this system is exposed to them.
-  if (quoteId) {
+  // Skipped in saveOnly mode — nothing was actually sent to the client.
+  if (quoteId && !saveOnly) {
     const { data: quote } = await supabaseAdmin
       .from("quotations")
       .update({ status: "SENT", sent_at: new Date().toISOString() })
@@ -83,23 +85,26 @@ export async function POST(req: Request) {
     });
   }
 
-  // Real send via SMTP (mail.kgsafrica.com:465)
+  // Real send via SMTP (mail.kgsafrica.com:465) — skipped when saveOnly:
+  // the message is just logged to the CRM without being emailed.
   let providerMessageId: string | null = null;
-  try {
-    const result = await sendSmtpEmail({
-      from,
-      to: toEmail,
-      subject,
-      text: finalBody,
-      html,
-      attachments: outgoingAttachments,
-    });
-    providerMessageId = result.messageId;
-  } catch (err) {
-    return NextResponse.json(
-      { error: `SMTP send failed: ${(err as Error).message}` },
-      { status: 502 }
-    );
+  if (!saveOnly) {
+    try {
+      const result = await sendSmtpEmail({
+        from,
+        to: toEmail,
+        subject,
+        text: finalBody,
+        html,
+        attachments: outgoingAttachments,
+      });
+      providerMessageId = result.messageId;
+    } catch (err) {
+      return NextResponse.json(
+        { error: `SMTP send failed: ${(err as Error).message}` },
+        { status: 502 }
+      );
+    }
   }
 
   // Resolve the lead: explicit leadId, or find/create by recipient address
@@ -193,5 +198,5 @@ export async function POST(req: Request) {
       .eq("id", leadId);
   }
 
-  return NextResponse.json({ message: savedMsg });
+  return NextResponse.json({ message: savedMsg, savedOnly: !!saveOnly });
 }

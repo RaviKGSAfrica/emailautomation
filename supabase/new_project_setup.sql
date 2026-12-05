@@ -262,3 +262,32 @@ end $$;
 -- Line items on quotations (added after initial release — idempotent)
 alter table public.quotations
   add column if not exists items jsonb not null default '[]'::jsonb;
+
+-- Structured quotation fields (idempotent)
+alter table public.quotations add column if not exists standard text;
+alter table public.quotations add column if not exists enquiry_type text;
+
+-- Tombstones: messages deleted in the CRM must never be re-imported by sync
+create table if not exists public.deleted_messages (
+  provider_message_id text primary key,
+  deleted_at timestamptz not null default now()
+);
+alter table public.deleted_messages enable row level security;
+drop policy if exists "authenticated full access deleted_messages" on public.deleted_messages;
+create policy "authenticated full access deleted_messages" on public.deleted_messages
+  for all to authenticated using (true) with check (true);
+grant all on public.deleted_messages to anon, authenticated, service_role;
+
+-- Per-folder sync watermarks for incremental sync
+create table if not exists public.sync_state (
+  folder text primary key,
+  last_sync_at timestamptz not null default now()
+);
+alter table public.sync_state enable row level security;
+drop policy if exists "authenticated full access sync_state" on public.sync_state;
+create policy "authenticated full access sync_state" on public.sync_state
+  for all to authenticated using (true) with check (true);
+grant all on public.sync_state to anon, authenticated, service_role;
+
+-- Per-conversation client name override (persists for the thread lifecycle)
+alter table public.email_threads add column if not exists client_name text;

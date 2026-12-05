@@ -32,23 +32,37 @@ export default function DashboardPage() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [quotes, setQuotes] = useState<Quotation[]>([]);
   const [events, setEvents] = useState<QuoteEvent[]>([]);
+  const [threadNames, setThreadNames] = useState<Map<string, string>>(new Map());
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [clientFilter, setClientFilter] = useState("");
+  const [viewMonth, setViewMonth] = useState(""); // "YYYY-MM"
+  const [viewYear, setViewYear] = useState(""); // "YYYY"
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [leadsRes, quotesRes, eventsRes] = await Promise.all([
+    const [leadsRes, quotesRes, eventsRes, threadsRes] = await Promise.all([
       supabase
         .from("leads")
         .select("*")
         .order("last_contacted_at", { ascending: false, nullsFirst: false }),
       supabase.from("quotations").select("*").order("created_at", { ascending: false }),
       supabase.from("quote_events").select("*"),
+      supabase
+        .from("email_threads")
+        .select("lead_id,client_name,last_message_at")
+        .not("client_name", "is", null)
+        .order("last_message_at", { ascending: false }),
     ]);
     setLeads((leadsRes.data as Lead[] | null) ?? []);
     setQuotes((quotesRes.data as Quotation[] | null) ?? []);
     setEvents((eventsRes.data as QuoteEvent[] | null) ?? []);
+    // Latest named thread per lead wins — that's the client's display name
+    const names = new Map<string, string>();
+    for (const t of (threadsRes.data as { lead_id: string; client_name: string }[] | null) ?? []) {
+      if (t.client_name && !names.has(t.lead_id)) names.set(t.lead_id, t.client_name);
+    }
+    setThreadNames(names);
     setLoading(false);
   }, [supabase]);
 
@@ -60,38 +74,88 @@ export default function DashboardPage() {
       .on("postgres_changes", { event: "*", schema: "public", table: "email_messages" }, load)
       .on("postgres_changes", { event: "*", schema: "public", table: "quotations" }, load)
       .on("postgres_changes", { event: "*", schema: "public", table: "quote_events" }, load)
+      .on("postgres_changes", { event: "*", schema: "public", table: "email_threads" }, load)
       .subscribe();
     return () => {
       supabase.removeChannel(channel);
     };
   }, [supabase, load]);
 
+  // ---- Period view: scope dashboard data to a month or year -------------
+  const periodRange = useMemo(() => {
+    if (viewMonth) {
+      const [y, m] = viewMonth.split("-").map(Number);
+      return { start: new Date(y, m - 1, 1), end: new Date(y, m, 1) };
+    }
+    if (viewYear) {
+      const y = Number(viewYear);
+      return { start: new Date(y, 0, 1), end: new Date(y + 1, 0, 1) };
+    }
+    return null;
+  }, [viewMonth, viewYear]);
+
+  const inPeriod = useCallback(
+    (iso?: string | null) => {
+      if (!periodRange) return true;
+      if (!iso) return false;
+      const t = new Date(iso).getTime();
+      return t >= periodRange.start.getTime() && t < periodRange.end.getTime();
+    },
+    [periodRange]
+  );
+
+  const periodLeads = useMemo(
+    () => leads.filter((l) => inPeriod(l.created_at)),
+    [leads, inPeriod]
+  );
+  const periodQuotes = useMemo(
+    () => quotes.filter((q) => inPeriod(q.created_at)),
+    [quotes, inPeriod]
+  );
+  const periodEvents = useMemo(
+    () => events.filter((e) => inPeriod(e.created_at)),
+    [events, inPeriod]
+  );
+
+  // Years available for the period picker (from lead + quote creation dates)
+  const availableYears = useMemo(() => {
+    const years = new Set<number>();
+    for (const l of leads) if (l.created_at) years.add(new Date(l.created_at).getFullYear());
+    for (const q of quotes) if (q.created_at) years.add(new Date(q.created_at).getFullYear());
+    return [...years].sort((a, b) => b - a);
+  }, [leads, quotes]);
+
+  // Client display name: per-conversation override → company → email
+  const displayName = (lead: Lead) =>
+    threadNames.get(lead.id) ?? lead.company_name ?? lead.contact_email ?? "—";
+
   const filtered = useMemo(() => {
     const q = clientFilter.trim().toLowerCase();
-    return leads.filter((l) => {
+    return periodLeads.filter((l) => {
       if (statusFilter !== "all" && l.status !== statusFilter) return false;
       if (
         q &&
         !l.company_name?.toLowerCase().includes(q) &&
         !l.contact_email?.toLowerCase().includes(q) &&
-        !l.contact_name?.toLowerCase().includes(q)
+        !l.contact_name?.toLowerCase().includes(q) &&
+        !threadNames.get(l.id)?.toLowerCase().includes(q)
       )
         return false;
       return true;
     });
-  }, [leads, statusFilter, clientFilter]);
+  }, [periodLeads, statusFilter, clientFilter, threadNames]);
 
   const counts = useMemo(() => {
-    const c: Record<string, number> = { all: leads.length };
-    for (const s of STATUS_OPTIONS) c[s] = leads.filter((l) => l.status === s).length;
+    const c: Record<string, number> = { all: periodLeads.length };
+    for (const s of STATUS_OPTIONS) c[s] = periodLeads.filter((l) => l.status === s).length;
     return c;
-  }, [leads]);
+  }, [periodLeads]);
 
   // The quote that counts per client: explicitly selected (★ follow-up),
   // else the most recent non-draft quotation.
   const chosenQuotes = useMemo(() => {
     const byLead = new Map<string, Quotation[]>();
-    for (const q of quotes) {
+    for (const q of periodQuotes) {
       const list = byLead.get(q.lead_id) ?? [];
       list.push(q);
       byLead.set(q.lead_id, list);
@@ -105,7 +169,7 @@ export default function DashboardPage() {
       if (sel) chosen.push(sel);
     }
     return chosen;
-  }, [quotes]);
+  }, [periodQuotes]);
 
   // ---- Quote analytics ----
   const analytics = useMemo(() => {
@@ -119,9 +183,9 @@ export default function DashboardPage() {
       : null;
 
     // Pipeline by stage: lead count + open quote value per stage
-    const leadById = new Map(leads.map((l) => [l.id, l]));
+    const leadById = new Map(periodLeads.map((l) => [l.id, l]));
     const byStage = new Map<string, { count: number; value: number }>();
-    for (const l of leads) {
+    for (const l of periodLeads) {
       const stage = l.stage ?? l.status ?? "UNKNOWN";
       const cur = byStage.get(stage) ?? { count: 0, value: 0 };
       cur.count++;
@@ -140,7 +204,7 @@ export default function DashboardPage() {
 
     // Engagement per quotation
     const engagement = new Map<string, { opens: number; clicks: number }>();
-    for (const e of events) {
+    for (const e of periodEvents) {
       if (!e.quotation_id) continue;
       const cur = engagement.get(e.quotation_id) ?? { opens: 0, clicks: 0 };
       if (e.event_type === "open") cur.opens++;
@@ -149,7 +213,40 @@ export default function DashboardPage() {
     }
 
     return { totalQuoted, acceptanceRate, avgDeal, decidedCount: decided.length, pipeline, engagement };
-  }, [chosenQuotes, leads, events]);
+  }, [chosenQuotes, periodLeads, periodEvents]);
+
+  // ---- Quotes over time: monthly + yearly breakdown ---------------------
+  const quoteTimeline = useMemo(() => {
+    interface Bucket {
+      count: number;
+      value: number;
+      accepted: number;
+      acceptedValue: number;
+    }
+    const bump = (map: Map<string, Bucket>, key: string, q: Quotation) => {
+      const cur = map.get(key) ?? { count: 0, value: 0, accepted: 0, acceptedValue: 0 };
+      cur.count++;
+      cur.value += Number(q.total_amount || 0);
+      if (q.status === "ACCEPTED") {
+        cur.accepted++;
+        cur.acceptedValue += Number(q.total_amount || 0);
+      }
+      map.set(key, cur);
+    };
+    const byMonth = new Map<string, Bucket>();
+    const byYear = new Map<string, Bucket>();
+    for (const q of chosenQuotes) {
+      if (q.status === "DRAFT") continue;
+      const d = new Date(q.created_at);
+      bump(byMonth, `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`, q);
+      bump(byYear, String(d.getFullYear()), q);
+    }
+    const fmt = (m: Map<string, Bucket>) =>
+      [...m.entries()]
+        .map(([period, v]) => ({ period, ...v }))
+        .sort((a, b) => b.period.localeCompare(a.period));
+    return { months: fmt(byMonth), years: fmt(byYear) };
+  }, [chosenQuotes]);
 
   // ---- Pipeline board: leads grouped by status, movable via dropdown ----
   const board = useMemo(() => {
@@ -283,6 +380,53 @@ export default function DashboardPage() {
           </div>
         </div>
 
+        {/* Quotes by month / year */}
+        {(quoteTimeline.months.length > 0 || quoteTimeline.years.length > 0) && (
+          <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-3">
+              Quotes & wins by period
+            </h3>
+            <div className="grid sm:grid-cols-2 gap-4">
+              {(
+                [
+                  ["By month", quoteTimeline.months],
+                  ["By year", quoteTimeline.years],
+                ] as const
+              ).map(([title, rows]) => (
+                <div key={title}>
+                  <div className="text-xs font-semibold text-slate-500 mb-1.5">{title}</div>
+                  <div className="space-y-1">
+                    {rows.map((r) => (
+                      <div
+                        key={r.period}
+                        className="flex items-center justify-between gap-2 text-xs border-b border-slate-50 pb-1"
+                      >
+                        <span className="font-medium text-slate-700 w-16 shrink-0">
+                          {r.period}
+                        </span>
+                        <span className="text-slate-500 flex-1">
+                          {r.count} quote{r.count === 1 ? "" : "s"}
+                          {r.accepted > 0 && (
+                            <span className="text-emerald-600">
+                              {" "}· {r.accepted} won ({formatZAR(r.acceptedValue)})
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-semibold text-slate-800 shrink-0">
+                          {formatZAR(r.value)}
+                        </span>
+                      </div>
+                    ))}
+                    {rows.length === 0 && (
+                      <p className="text-xs text-slate-400">No quotations</p>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Pipeline by stage */}
         {analytics.pipeline.length > 0 && (
           <div className="bg-white border border-slate-200 rounded-xl p-4">
@@ -341,7 +485,7 @@ export default function DashboardPage() {
                         className="bg-white rounded-lg border border-slate-200 p-3 shadow-sm"
                       >
                         <div className="text-sm font-medium text-slate-900 truncate">
-                          {lead.company_name || lead.contact_email}
+                          {displayName(lead)}
                         </div>
                         <div className="text-[11px] text-slate-500 truncate mt-0.5">
                           {lead.contact_name} · {lead.contact_email}
@@ -388,13 +532,13 @@ export default function DashboardPage() {
                   key={lead.id}
                   href="/portal"
                   className="text-xs bg-white border border-amber-200 rounded-lg px-3 py-1.5 hover:border-amber-400 transition-colors"
-                  title={`${lead.company_name} · last contact ${
+                  title={`${displayName(lead)} · last contact ${
                     lead.last_contacted_at
                       ? new Date(lead.last_contacted_at).toLocaleDateString()
                       : "never"
                   }`}
                 >
-                  {lead.company_name || lead.contact_email}
+                  {displayName(lead)}
                   <span className="ml-1.5 text-amber-600 font-medium">
                     {lead.last_contacted_at
                       ? `${Math.floor((Date.now() - new Date(lead.last_contacted_at).getTime()) / 86400000)}d`
@@ -411,8 +555,51 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* Filters */}
+        {/* Period + filters */}
         <div className="flex flex-wrap items-center gap-3">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Period
+          </span>
+          <input
+            type="month"
+            value={viewMonth}
+            onChange={(e) => {
+              setViewMonth(e.target.value);
+              if (e.target.value) setViewYear("");
+            }}
+            className="text-sm border border-slate-300 rounded-lg px-3 py-2 bg-white"
+            title="View a specific month"
+          />
+          <select
+            value={viewYear}
+            onChange={(e) => {
+              setViewYear(e.target.value);
+              if (e.target.value) setViewMonth("");
+            }}
+            className="text-sm border border-slate-300 rounded-lg px-3 py-2 bg-white"
+            title="View a specific year"
+          >
+            <option value="">All years</option>
+            {availableYears.map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+          </select>
+          {(viewMonth || viewYear) && (
+            <button
+              onClick={() => {
+                setViewMonth("");
+                setViewYear("");
+              }}
+              className="text-xs font-medium px-3 py-2 rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-50"
+            >
+              All time
+            </button>
+          )}
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 ml-2">
+            Status
+          </span>
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
@@ -432,7 +619,8 @@ export default function DashboardPage() {
             className="flex-1 min-w-56 text-sm border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
           <span className="text-xs text-slate-500">
-            {filtered.length} of {leads.length} clients
+            {filtered.length} of {periodLeads.length} clients
+            {periodRange && " (in selected period)"}
           </span>
         </div>
 
@@ -470,7 +658,7 @@ export default function DashboardPage() {
                 >
                   <td className="px-4 py-3">
                     <div className="font-medium text-slate-900">
-                      {lead.company_name || "—"}
+                      {displayName(lead)}
                     </div>
                     <div className="text-xs text-slate-400">{lead.contact_email}</div>
                   </td>
@@ -499,7 +687,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Recent quotations with engagement */}
-        {quotes.length > 0 && (
+        {periodQuotes.length > 0 && (
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="px-4 py-3 border-b border-slate-100">
               <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -519,7 +707,7 @@ export default function DashboardPage() {
                 </tr>
               </thead>
               <tbody>
-                {quotes.slice(0, 10).map((q) => {
+                {periodQuotes.slice(0, 10).map((q) => {
                   const lead = leads.find((l) => l.id === q.lead_id);
                   const eng = analytics.engagement.get(q.id) ?? { opens: 0, clicks: 0 };
                   return (
@@ -529,7 +717,7 @@ export default function DashboardPage() {
                         {q.quote_number}
                       </td>
                       <td className="px-4 py-2.5 text-slate-600">
-                        {lead?.company_name ?? "—"}
+                        {lead ? displayName(lead) : "—"}
                       </td>
                       <td className="px-4 py-2.5 text-slate-700">
                         {formatZAR(q.total_amount)}

@@ -3,6 +3,8 @@ export interface EmailTemplate {
   label: string;
   subject: string;
   body: string;
+  // Lead stages this template applies to; undefined = always shown
+  stages?: string[];
 }
 
 export interface TemplateContext {
@@ -18,12 +20,15 @@ export interface TemplateContext {
   quoteDate?: string;
   program?: string;
   quoteItems?: string;
+  standard?: string;
+  enquiryType?: string;
 }
 
 const TEMPLATES: EmailTemplate[] = [
   {
     id: "recert-outreach",
     label: "Recertification outreach",
+    stages: ["CERTIFIED"],
     subject: "Recertification audit — {{companyName}}",
     body: `Hi {{contactName}},
 
@@ -40,13 +45,15 @@ KGS Africa`,
   {
     id: "quote-send",
     label: "Send quotation",
+    stages: ["NEW", "QUOTED"],
     subject: "Quotation {{quoteNumber}} — {{companyName}}",
     body: `Dear {{contactName}} Ji,
 
 In reference to the discussion with our representative, the formal proposal is being mailed herewith for your kind consideration.
 
-Program: {{program}}
-
+{{#standard}}Standard: {{standard}}
+{{/standard}}{{#enquiryType}}Enquiry type: {{enquiryType}}
+{{/enquiryType}}
 {{#quoteItems}}{{quoteItems}}
 
 {{/quoteItems}}Total cost (R): {{totalAmount}}
@@ -83,6 +90,7 @@ KGS Africa`,
   {
     id: "quote-followup",
     label: "Quote follow-up",
+    stages: ["QUOTED"],
     subject: "Following up on quotation {{quoteNumber}}",
     body: `Hi {{contactName}},
 
@@ -99,6 +107,7 @@ KGS Africa`,
   {
     id: "audit-scheduled",
     label: "Audit scheduled",
+    stages: ["QUOTED", "AUDIT_SCHEDULED"],
     subject: "Audit scheduled — {{companyName}}",
     body: `Hi {{contactName}},
 
@@ -132,6 +141,8 @@ function render(template: string, ctx: TemplateContext): string {
     "#standards": !!ctx.standards?.length,
     "#quoteDetails": !!(ctx.quoteNumber || ctx.totalAmount),
     "#quoteItems": !!ctx.quoteItems,
+    "#standard": !!ctx.standard,
+    "#enquiryType": !!ctx.enquiryType,
     "#mandays": ctx.mandays != null,
     "#totalAmount": ctx.totalAmount != null,
     "#quoteLink": !!ctx.quoteLink,
@@ -150,6 +161,8 @@ function render(template: string, ctx: TemplateContext): string {
     quoteDate: ctx.quoteDate ?? new Date().toLocaleDateString("en-ZA"),
     program: ctx.program ?? "",
     quoteItems: ctx.quoteItems ?? "",
+    standard: ctx.standard ?? "",
+    enquiryType: ctx.enquiryType ?? "",
   };
 
   // Resolve sections first (keep inner content only when flag is true)
@@ -165,6 +178,26 @@ function render(template: string, ctx: TemplateContext): string {
 
 export function getTemplates(): EmailTemplate[] {
   return TEMPLATES;
+}
+
+// Templates applicable to a lead stage (lead.stage, e.g. "QUOTED").
+// Falls back to the pipeline status when stage is absent.
+export function getTemplatesForLead(lead?: {
+  stage?: string | null;
+  status?: string | null;
+} | null): EmailTemplate[] {
+  const stage =
+    lead?.stage ??
+    ({
+      new: "NEW",
+      qualified: "NEW",
+      quoted: "QUOTED",
+      won: "CERTIFIED",
+      lost: "LOST",
+    }[lead?.status ?? ""] as string | undefined);
+  if (!stage) return TEMPLATES;
+  const s = stage.toUpperCase();
+  return TEMPLATES.filter((t) => !t.stages || t.stages.includes(s));
 }
 
 export function renderTemplate(id: string, ctx: TemplateContext): { subject: string; body: string } | null {

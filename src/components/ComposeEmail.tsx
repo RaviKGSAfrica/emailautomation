@@ -70,7 +70,7 @@ export default function ComposeEmail({ open, leads, onClose, onSent }: Props) {
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
-  const send = async (format?: "eml") => {
+  const send = async (format?: "eml", saveOnly = false) => {
     const text = htmlToPlainText(bodyHtml).trim();
     if (!to.trim() || !subject.trim() || !text) return;
     setSending(true);
@@ -85,6 +85,7 @@ export default function ComposeEmail({ open, leads, onClose, onSent }: Props) {
           bodyHtml,
           attachments: files,
           ...(format ? { format } : {}),
+          ...(saveOnly ? { saveOnly: true } : {}),
         }),
       });
 
@@ -106,7 +107,7 @@ export default function ComposeEmail({ open, leads, onClose, onSent }: Props) {
 
       const json = await res.json();
       if (!res.ok) {
-        alert(`Send failed: ${json.error ?? res.status}`);
+        alert(`${saveOnly ? "Save" : "Send"} failed: ${json.error ?? res.status}`);
         return;
       }
       reset();
@@ -205,16 +206,18 @@ export default function ComposeEmail({ open, leads, onClose, onSent }: Props) {
             <button
               onClick={() => send("eml")}
               disabled={sending || !htmlToPlainText(bodyHtml).trim() || !to.trim() || !subject.trim()}
+              title="Download as .eml to send from your own mailbox"
               className="text-sm px-4 py-2 rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-50 disabled:opacity-50"
             >
               Download .eml
             </button>
             <button
-              onClick={() => send()}
+              onClick={() => send(undefined, true)}
               disabled={sending || !htmlToPlainText(bodyHtml).trim() || !to.trim() || !subject.trim()}
+              title="Store this email in the CRM as a sent record — nothing is actually emailed"
               className="text-sm px-5 py-2 rounded-lg bg-blue-600 text-white font-medium hover:bg-blue-700 disabled:opacity-50"
             >
-              {sending ? "Sending…" : "Send"}
+              {sending ? "Saving…" : "Save"}
             </button>
           </div>
         </div>
