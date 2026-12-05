@@ -41,6 +41,11 @@ export default function AuditCrmPortal() {
       (a, b) => new Date(map[b.id] ?? 0).getTime() - new Date(map[a.id] ?? 0).getTime()
     );
     setLeads(sorted);
+    // Keep the open lead in sync — panel edits (stage, specs, quotes)
+    // would otherwise show stale data until re-selecting.
+    setSelectedLead((prev) =>
+      prev ? (sorted.find((l) => l.id === prev.id) ?? null) : null
+    );
   }, [supabase]);
 
   const loadThreads = useCallback(

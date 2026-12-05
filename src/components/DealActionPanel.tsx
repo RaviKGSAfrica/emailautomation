@@ -245,10 +245,11 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
   }
 
   const updatePipeline = async (status: Lead["status"], stage?: string) => {
-    await supabase
+    const { error } = await supabase
       .from("leads")
       .update({ status, ...(stage ? { stage } : {}) })
       .eq("id", lead.id);
+    if (error) alert(`Could not update pipeline: ${error.message}`);
     onLeadUpdated();
   };
 
