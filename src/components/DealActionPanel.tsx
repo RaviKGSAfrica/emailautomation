@@ -135,6 +135,7 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
     draft: QuoteDraft;
   } | null>(null);
   const [specForm, setSpecForm] = useState<Record<string, string>>({});
+  const [specSaved, setSpecSaved] = useState(false);
   const [threadClientName, setThreadClientName] = useState("");
   const [leadForm, setLeadForm] = useState({
     company_name: "",
@@ -326,7 +327,13 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
         specs[f.key] = v;
       }
     }
-    await supabase.from("leads").update({ specs }).eq("id", lead.id);
+    const { error } = await supabase.from("leads").update({ specs }).eq("id", lead.id);
+    if (!error) {
+      setSpecSaved(true);
+      setTimeout(() => setSpecSaved(false), 2000);
+    } else {
+      alert(`Save failed: ${error.message}`);
+    }
     onLeadUpdated();
   };
 
@@ -473,7 +480,7 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
             onClick={saveSpecs}
             className="w-full text-xs font-medium px-3 py-1.5 rounded-lg bg-slate-800 text-white hover:bg-slate-700"
           >
-            Save details
+            {specSaved ? "✓ Saved" : "Save details"}
           </button>
         </div>
         {specEntries.length > 0 && (
