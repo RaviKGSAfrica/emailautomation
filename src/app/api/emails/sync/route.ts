@@ -27,7 +27,12 @@ async function resolveFolders(requested?: string[]): Promise<string[]> {
   return [inbox, ...extras];
 }
 
-const BACKFILL_BATCH = 200;
+// Vercel serverless cap — IMAP fetch + parse runs ~0.5-1s/message, so batches
+// must stay small enough to finish inside the function limit.
+export const maxDuration = 60;
+export const dynamic = "force-dynamic";
+
+const BACKFILL_BATCH = 20;
 
 // Domains that count as "us" — mail to/from these addresses never becomes a
 // lead; the counterpart is the first non-own address instead. Defaults to the
@@ -148,9 +153,30 @@ async function processMessages(
       result.skipped++;
       continue;
     }
-    counterpartSet.add(counterpart);
     pending.push({ msg, counterpart, direction, pid });
   }
+
+  // Skip messages already in the DB before doing lead/thread work — avoids
+  // the slow chunk-insert → per-row 23505 fallback for duplicate backfills.
+  const pendingPids = pending.map((p) => p.pid);
+  const existingPids = new Set<string>();
+  for (let i = 0; i < pendingPids.length; i += 200) {
+    const { data } = await supabaseAdmin
+      .from("email_messages")
+      .select("provider_message_id")
+      .in("provider_message_id", pendingPids.slice(i, i + 200));
+    for (const r of data ?? [])
+      existingPids.add(r.provider_message_id as string);
+  }
+  const fresh = pending.filter((p) => {
+    if (existingPids.has(p.pid)) {
+      result.skipped++;
+      return false;
+    }
+    return true;
+  });
+  if (!fresh.length) return result;
+  for (const p of fresh) counterpartSet.add(p.counterpart);
 
   // Phase B — bulk-fetch existing leads for all counterparts (~1 query/200)
   const leadByEmail = new Map<
@@ -182,7 +208,7 @@ async function processMessages(
 
   // Phase C — bulk-create missing leads
   const firstMsgByEmail = new Map<string, Pending>();
-  for (const p of pending) if (!firstMsgByEmail.has(p.counterpart)) firstMsgByEmail.set(p.counterpart, p);
+  for (const p of fresh) if (!firstMsgByEmail.has(p.counterpart)) firstMsgByEmail.set(p.counterpart, p);
   const missingLeads = emails
     .filter((e) => !leadByEmail.has(e))
     .map((email) => {
@@ -239,7 +265,7 @@ async function processMessages(
     }
   }
   const missingThreads = new Map<string, { lead_id: string; subject: string }>();
-  for (const p of pending) {
+  for (const p of fresh) {
     const lead = leadByEmail.get(p.counterpart);
     if (!lead) continue;
     const key = threadKey(lead.id, p.msg.subject);
@@ -273,7 +299,7 @@ async function processMessages(
   }
 
   // Phase E — build message rows (attachments + AI extraction per message)
-  for (const { msg, counterpart, direction, pid } of pending) {
+  for (const { msg, counterpart, direction, pid } of fresh) {
     const lead = leadByEmail.get(counterpart);
     const threadId = lead
       ? threadByKey.get(threadKey(lead.id, msg.subject))
