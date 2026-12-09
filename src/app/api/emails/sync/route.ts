@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createHash } from "crypto";
+import { simpleParser } from "mailparser";
 import { supabaseAdmin } from "@/lib/supabase";
 import {
   fetchMailboxMessages,
@@ -63,6 +64,67 @@ function subjectKey(subject: string | null | undefined): string {
   return s.replace(/\s+/g, " ").trim();
 }
 
+// Client mail is received on kgs@ and forwarded to ravi@, so it arrives as
+// own-domain → own-domain. Detect forwards (FW:/Fwd: subject, "Forwarded
+// message" banner, or an embedded message/rfc822 part) and recover the
+// original external sender to use as the lead counterpart.
+async function extractForwardedClient(
+  msg: SyncedEmail,
+  domains: string[]
+): Promise<{ email: string; name?: string } | null> {
+  const looksForwarded =
+    /^\s*(re|fw|fwd)?\s*:?\s*(fw|fwd)\s*:/i.test(msg.subject ?? "") ||
+    /\bfw(d)?:/i.test(msg.subject ?? "") ||
+    /forwarded message|original message/i.test(msg.text ?? "");
+  if (!looksForwarded) return null;
+
+  const cleanEmail = (a: string) =>
+    a.replace(/^mailto:/i, "").trim().toLowerCase();
+  const pick = (addr: string | undefined | null, name?: string | null) => {
+    if (!addr) return null;
+    const email = cleanEmail(addr);
+    if (!email || isOwnAddress(email, domains)) return null;
+    return { email, name: name ?? undefined };
+  };
+
+  // Embedded .eml attachment — most reliable source of the original sender
+  for (const att of msg.attachments) {
+    if (att.contentType !== "message/rfc822" || !att.content?.length) continue;
+    try {
+      const p = await simpleParser(att.content);
+      const from = p.from?.value?.[0];
+      const hit = pick(from?.address, from?.name);
+      if (hit) return hit;
+    } catch {
+      /* ignore malformed attachment */
+    }
+  }
+
+  // Body header block: "From: Name <client@x.com>" followed shortly by
+  // Sent:/Date:/To:/Subject: lines (Outlook/Gmail/Apple forward formats)
+  const text = msg.text ?? "";
+  const fromLines = [...text.matchAll(/^\s*from:\s*(.+)$/gim)].map((m) => ({
+    line: m[1],
+    index: m.index ?? 0,
+  }));
+  for (const { line, index } of fromLines) {
+    const window = text.slice(index, index + 600);
+    if (!/^(sent|date|to|subject|cc):/im.test(window)) continue;
+    const addr =
+      line.match(/<([^>\s]+@[^>\s]+)>/)?.[1] ??
+      line.match(/[\w.+-]+@[\w-]+\.[\w.]+/)?.[0];
+    const name = line
+      .replace(/<[^>]*>/g, " ")
+      .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, " ")
+      .replace(/[<>]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const hit = pick(addr, name || undefined);
+    if (hit) return hit;
+  }
+  return null;
+}
+
 // Best-effort client name from notification-style subjects, e.g.
 // "New enquiry: Mit Desai — ISO 9001" or "FW: Offer … (Sams Tissue Products)".
 function guessClientName(subject: string | null | undefined): {
@@ -76,8 +138,14 @@ function guessClientName(subject: string | null | undefined): {
     const name = enquiry[1].trim().replace(/\s+/g, " ");
     if (name) out.contact = name;
   }
-  const paren = s.match(/\(([^()]{2,80})\)\s*$/);
-  if (paren?.[1] && !/^(re|fw|fwd)/i.test(paren[1])) out.company = paren[1].trim();
+  // Parenthesised company hints — skip legal-entity/noise suffixes like
+  // "(PTY)", "(Ltd)", "(KGS Certification)" which are ours, not the client.
+  const NOISE =
+    /^(re|fw|fwd|pty|ltd|pty\)?\s*ltd|kgs|kgs certification|certification|proposal|quote|audit)s?$/i;
+  const parens = [...s.matchAll(/\(([^()]{2,80})\)/g)]
+    .map((m) => m[1].trim())
+    .filter((p) => p && !NOISE.test(p) && !/^(re|fw|fwd)/i.test(p));
+  if (parens.length) out.company = parens[parens.length - 1];
   return out;
 }
 
@@ -130,6 +198,7 @@ async function processMessages(
   interface Pending {
     msg: SyncedEmail;
     counterpart: string;
+    counterpartName?: string;
     direction: "inbound" | "outbound";
     pid: string;
   }
@@ -138,12 +207,23 @@ async function processMessages(
   for (const msg of messages) {
     const fromOwn = isOwnAddress(msg.fromAddress, domains);
     const toOwn = isOwnAddress(msg.toAddress, domains);
-    const direction = fromOwn ? "outbound" : "inbound";
-    const counterpart = fromOwn
+    let direction: "inbound" | "outbound" = fromOwn ? "outbound" : "inbound";
+    let counterpart = fromOwn
       ? toOwn
         ? ""
         : msg.toAddress
       : msg.fromAddress;
+    // Own → own mail is usually internal — unless it's a forwarded client
+    // email, in which case the real counterpart is the original sender.
+    let counterpartName: string | undefined;
+    if (!counterpart && fromOwn && toOwn) {
+      const client = await extractForwardedClient(msg, domains);
+      if (client) {
+        counterpart = client.email;
+        counterpartName = client.name;
+        direction = "inbound";
+      }
+    }
     if (!counterpart || isOwnAddress(counterpart, domains)) {
       result.skipped++;
       continue;
@@ -153,7 +233,7 @@ async function processMessages(
       result.skipped++;
       continue;
     }
-    pending.push({ msg, counterpart, direction, pid });
+    pending.push({ msg, counterpart, counterpartName, direction, pid });
   }
 
   // Skip messages already in the DB before doing lead/thread work — avoids
@@ -215,12 +295,13 @@ async function processMessages(
       const p = firstMsgByEmail.get(email)!;
       const isOut = p.direction === "outbound";
       const guessed = guessClientName(p.msg.subject);
+      // For forwarded mail the envelope sender is the forwarder (kgs@) —
+      // the client's name comes from the extracted forward header instead.
+      const senderName = p.counterpartName ?? p.msg.fromName;
       return {
         company_name:
-          guessed.company ??
-          (isOut ? p.msg.toAddress : p.msg.fromName) ??
-          email,
-        contact_name: guessed.contact ?? p.msg.fromName ?? email,
+          guessed.company ?? (isOut ? p.msg.toAddress : senderName) ?? email,
+        contact_name: guessed.contact ?? senderName ?? email,
         contact_email: email,
         specs: {},
       };
