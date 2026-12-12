@@ -27,6 +27,57 @@ const STATUS_STYLES: Record<string, string> = {
   lost: "bg-rose-100 text-rose-700",
 };
 
+// Summary-card color themes — soft tinted surface + saturated accent,
+// consistent with the status badges used elsewhere.
+const CARD_THEMES: Record<string, { bg: string; border: string; accent: string; dot: string }> = {
+  all: {
+    bg: "bg-indigo-50/60",
+    border: "border-indigo-200",
+    accent: "text-indigo-700",
+    dot: "bg-indigo-500",
+  },
+  new: {
+    bg: "bg-slate-50",
+    border: "border-slate-200",
+    accent: "text-slate-700",
+    dot: "bg-slate-400",
+  },
+  qualified: {
+    bg: "bg-sky-50/60",
+    border: "border-sky-200",
+    accent: "text-sky-700",
+    dot: "bg-sky-500",
+  },
+  quoted: {
+    bg: "bg-amber-50/70",
+    border: "border-amber-200",
+    accent: "text-amber-700",
+    dot: "bg-amber-500",
+  },
+  won: {
+    bg: "bg-emerald-50/60",
+    border: "border-emerald-200",
+    accent: "text-emerald-700",
+    dot: "bg-emerald-500",
+  },
+  lost: {
+    bg: "bg-rose-50/60",
+    border: "border-rose-200",
+    accent: "text-rose-700",
+    dot: "bg-rose-500",
+  },
+};
+
+// Lifecycle stage → bar color for the pipeline-by-stage chart
+const STAGE_COLORS: Record<string, string> = {
+  NEW: "bg-slate-400",
+  QUOTED: "bg-amber-500",
+  AUDIT_SCHEDULED: "bg-sky-500",
+  AUDIT_IN_PROGRESS: "bg-indigo-500",
+  CERTIFIED: "bg-emerald-500",
+  LOST: "bg-rose-400",
+};
+
 // Manual pipeline status → lifecycle stage (mirrors DealActionPanel pills)
 const STATUS_STAGE = {
   new: "NEW",
@@ -362,71 +413,55 @@ export default function DashboardPage() {
       <main className="max-w-6xl mx-auto p-6 space-y-5">
         {/* Summary cards */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-          {(["all", ...STATUS_OPTIONS] as const).map((s) => (
-            <button
-              key={s}
-              onClick={() => setStatusFilter(s)}
-              className={`rounded-xl border p-3 text-left transition-colors ${
-                statusFilter === s
-                  ? "border-blue-500 bg-blue-50 ring-1 ring-blue-500"
-                  : "border-slate-200 bg-white hover:border-slate-300"
-              }`}
-            >
-              <div className="text-2xl font-bold text-slate-900">{counts[s] ?? 0}</div>
-              <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500">
-                {s === "all" ? "All clients" : s}
-              </div>
-            </button>
-          ))}
+          {(["all", ...STATUS_OPTIONS] as const).map((s) => {
+            const theme = CARD_THEMES[s];
+            const active = statusFilter === s;
+            return (
+              <button
+                key={s}
+                onClick={() => setStatusFilter(s)}
+                className={`relative rounded-xl border p-3 text-left transition-all hover:-translate-y-0.5 hover:shadow-md ${
+                  active
+                    ? `${theme.bg} ${theme.border} ring-2 ring-offset-1 ${theme.accent.replace("text-", "ring-")}`
+                    : "border-slate-200 bg-white hover:border-slate-300"
+                }`}
+              >
+                <span
+                  className={`absolute left-3 top-3 h-2 w-2 rounded-full ${theme.dot}`}
+                />
+                <div className={`text-2xl font-bold pl-4 ${theme.accent}`}>
+                  {counts[s] ?? 0}
+                </div>
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 pl-4 mt-0.5">
+                  {s === "all" ? "All clients" : s}
+                </div>
+              </button>
+            );
+          })}
         </div>
 
         {/* Quote analytics */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              Total quoted
+          {(
+            [
+              ["bg-indigo-500", "Total quoted", formatZAR(analytics.totalQuoted), `${chosenQuotes.filter((q) => q.status !== "DRAFT").length} client quotes counted`],
+              ["bg-emerald-500", "Acceptance rate", analytics.acceptanceRate != null ? `${analytics.acceptanceRate}%` : "—", `${analytics.decidedCount} decided quotes`],
+              ["bg-violet-500", "Avg accepted deal", analytics.avgDeal != null ? formatZAR(Math.round(analytics.avgDeal)) : "—", "per won quote"],
+              ["bg-amber-500", "Open pipeline value", formatZAR(chosenQuotes.filter((q) => q.status === "SENT").reduce((s, q) => s + Number(q.total_amount || 0), 0)), `${chosenQuotes.filter((q) => q.status === "SENT").length} awaiting response`],
+            ] as const
+          ).map(([dot, label, value, sub]) => (
+            <div
+              key={label}
+              className="rounded-xl border border-slate-200 bg-white p-4"
+            >
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
+                {label}
+              </div>
+              <div className="text-2xl font-bold text-slate-900 mt-1">{value}</div>
+              <div className="text-xs text-slate-400 mt-0.5">{sub}</div>
             </div>
-            <div className="text-2xl font-bold text-slate-900 mt-1">
-              {formatZAR(analytics.totalQuoted)}
-            </div>
-            <div className="text-xs text-slate-400 mt-0.5">
-              {chosenQuotes.filter((q) => q.status !== "DRAFT").length} client quotes counted
-            </div>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              Acceptance rate
-            </div>
-            <div className="text-2xl font-bold text-slate-900 mt-1">
-              {analytics.acceptanceRate != null ? `${analytics.acceptanceRate}%` : "—"}
-            </div>
-            <div className="text-xs text-slate-400 mt-0.5">
-              {analytics.decidedCount} decided quotes
-            </div>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              Avg accepted deal
-            </div>
-            <div className="text-2xl font-bold text-slate-900 mt-1">
-              {analytics.avgDeal != null ? formatZAR(Math.round(analytics.avgDeal)) : "—"}
-            </div>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              Open pipeline value
-            </div>
-            <div className="text-2xl font-bold text-slate-900 mt-1">
-              {formatZAR(
-                chosenQuotes
-                  .filter((q) => q.status === "SENT")
-                  .reduce((s, q) => s + Number(q.total_amount || 0), 0)
-              )}
-            </div>
-            <div className="text-xs text-slate-400 mt-0.5">
-              {chosenQuotes.filter((q) => q.status === "SENT").length} awaiting response
-            </div>
-          </div>
+          ))}
         </div>
 
         {/* Quotes by month / year */}
@@ -534,14 +569,16 @@ export default function DashboardPage() {
             <div className="space-y-2">
               {analytics.pipeline.map(({ stage, count, value }) => {
                 const max = Math.max(...analytics.pipeline.map((p) => p.value), 1);
+                const bar = STAGE_COLORS[stage] ?? "bg-blue-500/80";
                 return (
                   <div key={stage} className="flex items-center gap-3">
                     <span className="w-36 shrink-0 text-xs font-medium text-slate-600 truncate">
+                      <span className={`inline-block h-2 w-2 rounded-full mr-1.5 ${bar}`} />
                       {stage} <span className="text-slate-400">({count})</span>
                     </span>
                     <div className="flex-1 h-5 bg-slate-100 rounded-md overflow-hidden">
                       <div
-                        className="h-full bg-blue-500/80 rounded-md"
+                        className={`h-full ${bar} rounded-md`}
                         style={{ width: `${Math.max((value / max) * 100, value > 0 ? 4 : 0)}%` }}
                       />
                     </div>
