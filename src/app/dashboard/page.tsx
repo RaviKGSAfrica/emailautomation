@@ -27,6 +27,15 @@ const STATUS_STYLES: Record<string, string> = {
   lost: "bg-rose-100 text-rose-700",
 };
 
+// Manual pipeline status → lifecycle stage (mirrors DealActionPanel pills)
+const STATUS_STAGE = {
+  new: "NEW",
+  qualified: "NEW",
+  quoted: "QUOTED",
+  won: "CERTIFIED",
+  lost: "LOST",
+} as const;
+
 export default function DashboardPage() {
   const supabase = createClient();
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -40,7 +49,8 @@ export default function DashboardPage() {
   const [viewYear, setViewYear] = useState(""); // "YYYY"
 
   const load = useCallback(async () => {
-    setLoading(true);
+    // Don't toggle `loading` here — realtime events call load() too, and
+    // flipping it would flash "Loading…" over the table on every change.
     const [leadsRes, quotesRes, eventsRes, threadsRes] = await Promise.all([
       supabase
         .from("leads")
@@ -302,8 +312,15 @@ export default function DashboardPage() {
 
   const moveLead = useCallback(
     async (leadId: string, status: string) => {
-      setLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, status: status as Lead["status"] } : l)));
-      await supabase.from("leads").update({ status }).eq("id", leadId);
+      // Keep lifecycle stage in sync — same mapping as the portal pipeline
+      // pills, so Stage column / pipeline analytics / templates agree.
+      const stage = STATUS_STAGE[status as keyof typeof STATUS_STAGE];
+      setLeads((prev) =>
+        prev.map((l) =>
+          l.id === leadId ? { ...l, status: status as Lead["status"], stage } : l
+        )
+      );
+      await supabase.from("leads").update({ status, stage }).eq("id", leadId);
     },
     [supabase]
   );
@@ -790,6 +807,7 @@ export default function DashboardPage() {
                   <th className="px-4 py-2.5 font-semibold">Status</th>
                   <th className="px-4 py-2.5 font-semibold">Opens</th>
                   <th className="px-4 py-2.5 font-semibold">Link clicks</th>
+                  <th className="px-4 py-2.5 font-semibold">Created</th>
                   <th className="px-4 py-2.5 font-semibold">Sent</th>
                 </tr>
               </thead>
@@ -824,6 +842,11 @@ export default function DashboardPage() {
                       </td>
                       <td className="px-4 py-2.5 text-slate-600">{eng.opens}</td>
                       <td className="px-4 py-2.5 text-slate-600">{eng.clicks}</td>
+                      <td className="px-4 py-2.5 text-xs text-slate-400">
+                        {q.created_at
+                          ? new Date(q.created_at).toLocaleDateString()
+                          : "—"}
+                      </td>
                       <td className="px-4 py-2.5 text-xs text-slate-400">
                         {q.sent_at ? new Date(q.sent_at).toLocaleDateString() : "—"}
                       </td>

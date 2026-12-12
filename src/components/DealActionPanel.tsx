@@ -523,17 +523,46 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
                       ★ follow-up
                     </span>
                   )}
-                  <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold ${
+                  <select
+                    value={q.status}
+                    onChange={async (e) => {
+                      const status = e.target.value;
+                      await supabase
+                        .from("quotations")
+                        .update({
+                          status,
+                          ...(status === "ACCEPTED"
+                            ? { accepted_at: new Date().toISOString() }
+                            : {}),
+                          ...(status === "SENT" && !q.sent_at
+                            ? { sent_at: new Date().toISOString() }
+                            : {}),
+                        })
+                        .eq("id", q.id);
+                      const { data } = await supabase
+                        .from("quotations")
+                        .select("*")
+                        .eq("lead_id", lead.id)
+                        .order("created_at", { ascending: false });
+                      setQuotes((data as Quotation[] | null) ?? []);
+                      onLeadUpdated();
+                    }}
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold border-0 cursor-pointer ${
                       q.status === "ACCEPTED"
                         ? "bg-emerald-100 text-emerald-700"
                         : q.status === "SENT"
                           ? "bg-blue-100 text-blue-700"
-                          : "bg-slate-200 text-slate-600"
+                          : q.status === "REJECTED"
+                            ? "bg-red-100 text-red-700"
+                            : "bg-slate-200 text-slate-600"
                     }`}
                   >
-                    {q.status}
-                  </span>
+                    {["DRAFT", "SENT", "ACCEPTED", "REJECTED"].map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
               {!q.is_active && q.status !== "ACCEPTED" && (
