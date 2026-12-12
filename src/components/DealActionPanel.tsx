@@ -633,7 +633,7 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
                   )}
                   <div className="text-slate-600 flex items-center gap-1.5">
                     <span className="font-semibold">{formatZAR(q.total_amount)}</span>
-                    {q.status !== "ACCEPTED" && (
+                    {!(q.status === "ACCEPTED" && lead.status === "won") && (
                       <button
                         onClick={() => setEditingQuote({ id: q.id, draft: draftFromQuote(q) })}
                         title="Edit quote"
@@ -642,6 +642,7 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
                         ✏️
                       </button>
                     )}
+                    {!(q.status === "ACCEPTED" && lead.status === "won") && (
                     <button
                       onClick={async () => {
                         if (!confirm(`Delete quotation ${q.quote_number}? This cannot be undone.`))
@@ -660,6 +661,7 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
                     >
                       🗑
                     </button>
+                    )}
                   </div>
                 </div>
               )}
