@@ -642,6 +642,24 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
                         ✏️
                       </button>
                     )}
+                    <button
+                      onClick={async () => {
+                        if (!confirm(`Delete quotation ${q.quote_number}? This cannot be undone.`))
+                          return;
+                        await supabase.from("quotations").delete().eq("id", q.id);
+                        const { data } = await supabase
+                          .from("quotations")
+                          .select("*")
+                          .eq("lead_id", lead.id)
+                          .order("created_at", { ascending: false });
+                        setQuotes((data as Quotation[] | null) ?? []);
+                        onLeadUpdated();
+                      }}
+                      title="Delete quote"
+                      className="text-slate-400 hover:text-red-600 text-[10px]"
+                    >
+                      🗑
+                    </button>
                   </div>
                 </div>
               )}
