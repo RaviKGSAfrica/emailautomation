@@ -16,7 +16,7 @@ create table if not exists public.leads (
   contact_name text,
   contact_email text,
   phone text,
-  status text not null default 'new'
+  status text not null default 'qualified'
     check (status in ('new', 'qualified', 'quoted', 'won', 'lost')),
   stage text not null default 'NEW'
     check (stage in ('NEW', 'QUOTED', 'AUDIT_SCHEDULED', 'AUDIT_IN_PROGRESS', 'CERTIFIED', 'LOST')),
@@ -291,3 +291,6 @@ grant all on public.sync_state to anon, authenticated, service_role;
 
 -- Per-conversation client name override (persists for the thread lifecycle)
 alter table public.email_threads add column if not exists client_name text;
+
+-- New leads default to "qualified" — inbound enquiries are pre-qualified
+alter table public.leads alter column status set default 'qualified';

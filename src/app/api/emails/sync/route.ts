@@ -203,7 +203,6 @@ async function processMessages(
     pid: string;
   }
   const pending: Pending[] = [];
-  const counterpartSet = new Set<string>();
   for (const msg of messages) {
     const fromOwn = isOwnAddress(msg.fromAddress, domains);
     const toOwn = isOwnAddress(msg.toAddress, domains);
@@ -256,139 +255,186 @@ async function processMessages(
     return true;
   });
   if (!fresh.length) return result;
-  for (const p of fresh) counterpartSet.add(p.counterpart);
 
-  // Phase B — bulk-fetch existing leads for all counterparts (~1 query/200)
-  const leadByEmail = new Map<
-    string,
-    {
-      id: string;
-      specs: Record<string, unknown> | null;
-      company_name: string | null;
-      contact_name: string | null;
-      contact_email: string | null;
+  // ---- Client resolution: subject-first -------------------------------
+  // A "client" is a unique normalized email subject — the same subject lands
+  // in the same lead/thread regardless of sender, and the same sender writing
+  // about different subjects becomes separate clients. Mail without a usable
+  // subject falls back to the counterpart email address.
+  const subjectNorm = (p: Pending) => {
+    const norm = subjectKey(p.msg.subject);
+    return norm && p.msg.subject !== "(no subject)" ? norm : null;
+  };
+  const groups = new Map<string, number[]>();
+  fresh.forEach((p, i) => {
+    const norm = subjectNorm(p);
+    const key = norm ? `sub:${norm}` : `email:${p.counterpart}`;
+    const arr = groups.get(key) ?? [];
+    arr.push(i);
+    groups.set(key, arr);
+  });
+
+  // All existing threads → global subject→client map + per-lead thread map
+  interface ThreadRow {
+    id: string;
+    lead_id: string;
+    subject: string;
+  }
+  const { data: allThreads } = await supabaseAdmin
+    .from("email_threads")
+    .select("id, lead_id, subject");
+  const subjectClient = new Map<string, { leadId: string; threadId: string }>();
+  const threadByLeadSubject = new Map<string, string>();
+  for (const t of (allThreads ?? []) as ThreadRow[]) {
+    const norm = subjectKey(t.subject);
+    threadByLeadSubject.set(`${t.lead_id}|${norm}`, t.id);
+    const meaningful = norm && t.subject !== "(no subject)";
+    if (meaningful && !subjectClient.has(norm)) {
+      subjectClient.set(norm, { leadId: t.lead_id, threadId: t.id });
     }
-  >();
-  const emails = [...counterpartSet];
-  for (let i = 0; i < emails.length; i += 200) {
+  }
+
+  // Fetch leads referenced by subject matches + leads for email fallbacks
+  interface LeadRow {
+    id: string;
+    contact_email: string | null;
+    specs: Record<string, unknown> | null;
+    company_name: string | null;
+    contact_name: string | null;
+  }
+  const leadByEmail = new Map<string, LeadRow>();
+  const addLeadRow = (l: LeadRow) => {
+    if (l.contact_email) leadByEmail.set(l.contact_email, l);
+  };
+  const neededLeadIds = [
+    ...new Set([...subjectClient.values()].map((v) => v.leadId)),
+  ];
+  const emailFallbacks = [
+    ...new Set(
+      fresh.filter((p) => !subjectNorm(p)).map((p) => p.counterpart)
+    ),
+  ];
+  for (let i = 0; i < neededLeadIds.length; i += 200) {
     const { data } = await supabaseAdmin
       .from("leads")
       .select("id, contact_email, specs, company_name, contact_name")
-      .in("contact_email", emails.slice(i, i + 200));
-    for (const l of data ?? []) {
-      leadByEmail.set(l.contact_email as string, {
-        id: l.id as string,
-        specs: (l.specs as Record<string, unknown>) ?? {},
-        company_name: (l.company_name as string | null) ?? null,
-        contact_name: (l.contact_name as string | null) ?? null,
-        contact_email: (l.contact_email as string | null) ?? null,
+      .in("id", neededLeadIds.slice(i, i + 200));
+    for (const l of (data ?? []) as LeadRow[]) addLeadRow(l);
+  }
+  for (let i = 0; i < emailFallbacks.length; i += 200) {
+    const { data } = await supabaseAdmin
+      .from("leads")
+      .select("id, contact_email, specs, company_name, contact_name")
+      .in("contact_email", emailFallbacks.slice(i, i + 200));
+    for (const l of (data ?? []) as LeadRow[]) addLeadRow(l);
+  }
+
+  // Resolve every group to {leadId, threadId}; queue lead/thread creation
+  const resolution: ({ leadId: string; threadId: string } | undefined)[] =
+    new Array(fresh.length);
+  const leadToCreate: { groupKey: string; p: Pending }[] = [];
+  const threadToCreate: { groupKey: string; leadId?: string; subject: string }[] = [];
+  const pendingThreadLead = new Map<string, string>();
+
+  for (const [key, idxs] of groups) {
+    const first = fresh[idxs[0]];
+    const isSubject = key.startsWith("sub:");
+
+    if (isSubject) {
+      const norm = key.slice(4);
+      const hit = subjectClient.get(norm);
+      if (hit) {
+        for (const i of idxs) resolution[i] = hit;
+        continue;
+      }
+      // New client — create lead then thread below
+      leadToCreate.push({ groupKey: key, p: first });
+      threadToCreate.push({
+        groupKey: key,
+        subject: first.msg.subject || "(no subject)",
       });
+      continue;
+    }
+
+    // Email fallback (no usable subject)
+    const lead = leadByEmail.get(first.counterpart);
+    if (lead) {
+      const tid = threadByLeadSubject.get(`${lead.id}|(no subject)`);
+      if (tid) {
+        for (const i of idxs) resolution[i] = { leadId: lead.id, threadId: tid };
+      } else {
+        threadToCreate.push({ groupKey: key, leadId: lead.id, subject: "(no subject)" });
+        for (const i of idxs) resolution[i] = undefined;
+      }
+      // remember lead for thread creation step
+      pendingThreadLead.set(key, lead.id);
+    } else {
+      leadToCreate.push({ groupKey: key, p: first });
+      threadToCreate.push({ groupKey: key, subject: "(no subject)" });
     }
   }
 
-  // Phase C — bulk-create missing leads
-  const firstMsgByEmail = new Map<string, Pending>();
-  for (const p of fresh) if (!firstMsgByEmail.has(p.counterpart)) firstMsgByEmail.set(p.counterpart, p);
-  const missingLeads = emails
-    .filter((e) => !leadByEmail.has(e))
-    .map((email) => {
-      const p = firstMsgByEmail.get(email)!;
-      const isOut = p.direction === "outbound";
-      const guessed = guessClientName(p.msg.subject);
-      // For forwarded mail the envelope sender is the forwarder (kgs@) —
-      // the client's name comes from the extracted forward header instead.
-      const senderName = p.counterpartName ?? p.msg.fromName;
-      return {
-        company_name:
-          guessed.company ?? (isOut ? p.msg.toAddress : senderName) ?? email,
-        contact_name: guessed.contact ?? senderName ?? email,
-        contact_email: email,
-        specs: {},
-      };
-    });
-  for (let i = 0; i < missingLeads.length; i += 100) {
+  // Insert new leads (one per new client — low volume per sync)
+  const groupLeadId = new Map<string, string>();
+  for (const { groupKey, p } of leadToCreate) {
+    const isOut = p.direction === "outbound";
+    const guessed = guessClientName(p.msg.subject);
+    // For forwarded mail the envelope sender is the forwarder (kgs@) —
+    // the client's name comes from the extracted forward header instead.
+    const senderName = p.counterpartName ?? p.msg.fromName;
     const { data, error } = await supabaseAdmin
       .from("leads")
-      .insert(missingLeads.slice(i, i + 100))
-      .select("id, contact_email, specs, company_name, contact_name");
-    if (error) {
-      result.errors.push(`lead insert: ${error.message}`);
+      .insert({
+        company_name:
+          guessed.company ?? (isOut ? p.msg.toAddress : senderName) ?? p.counterpart,
+        contact_name: guessed.contact ?? senderName ?? p.counterpart,
+        contact_email: p.counterpart,
+        // Any real inbound enquiry is already a qualified lead
+        status: "qualified",
+        specs: {},
+      })
+      .select("id")
+      .single();
+    if (error || !data) {
+      result.errors.push(`lead insert (${p.counterpart}): ${error?.message ?? "no id"}`);
       continue;
     }
-    for (const l of data ?? []) {
-      leadByEmail.set(l.contact_email as string, {
-        id: l.id as string,
-        specs: (l.specs as Record<string, unknown>) ?? {},
-        company_name: (l.company_name as string | null) ?? null,
-        contact_name: (l.contact_name as string | null) ?? null,
-        contact_email: (l.contact_email as string | null) ?? null,
-      });
-    }
+    groupLeadId.set(groupKey, data.id as string);
   }
 
-  // Phase D — bulk-fetch existing threads for all leads, keyed by
-  // (lead_id, normalized subject). Each unique client+subject gets its own
-  // conversation; missing ones are created in bulk.
-  const leadIds = [...new Set([...leadByEmail.values()].map((l) => l.id))];
-  const threadByKey = new Map<string, string>();
-  const threadKey = (leadId: string, subject: string) =>
-    `${leadId}|${subjectKey(subject)}`;
-  for (let i = 0; i < leadIds.length; i += 200) {
-    const { data } = await supabaseAdmin
-      .from("email_threads")
-      .select("id, lead_id, subject")
-      .in("lead_id", leadIds.slice(i, i + 200));
-    for (const t of data ?? []) {
-      threadByKey.set(
-        threadKey(t.lead_id as string, t.subject as string),
-        t.id as string
-      );
-    }
-  }
-  const missingThreads = new Map<string, { lead_id: string; subject: string }>();
-  for (const p of fresh) {
-    const lead = leadByEmail.get(p.counterpart);
-    if (!lead) continue;
-    const key = threadKey(lead.id, p.msg.subject);
-    if (!threadByKey.has(key) && !missingThreads.has(key)) {
-      missingThreads.set(key, {
-        lead_id: lead.id,
-        subject: p.msg.subject || "(no subject)",
-      });
-    }
-  }
-  const newThreads = [...missingThreads.entries()].map(([key, t]) => ({
-    ...t,
-    _key: key,
-  }));
-  for (let i = 0; i < newThreads.length; i += 100) {
-    const slice = newThreads.slice(i, i + 100);
+  // Insert new threads and resolve remaining groups
+  for (const t of threadToCreate) {
+    const leadId = t.leadId ?? groupLeadId.get(t.groupKey) ?? pendingThreadLead.get(t.groupKey);
+    if (!leadId) continue;
     const { data, error } = await supabaseAdmin
       .from("email_threads")
-      .insert(slice.map(({ _key, ...t }) => t))
-      .select("id, lead_id, subject");
-    if (error) {
-      result.errors.push(`thread insert: ${error.message}`);
+      .insert({ lead_id: leadId, subject: t.subject })
+      .select("id")
+      .single();
+    if (error || !data) {
+      result.errors.push(`thread insert (${t.subject}): ${error?.message ?? "no id"}`);
       continue;
     }
-    for (const t of data ?? []) {
-      threadByKey.set(
-        threadKey(t.lead_id as string, t.subject as string),
-        t.id as string
-      );
+    const tid = data.id as string;
+    threadByLeadSubject.set(`${leadId}|${subjectKey(t.subject)}`, tid);
+    const norm = subjectKey(t.subject);
+    if (norm && t.subject !== "(no subject)" && !subjectClient.has(norm)) {
+      subjectClient.set(norm, { leadId, threadId: tid });
     }
+    const idxs = groups.get(t.groupKey) ?? [];
+    for (const i of idxs) resolution[i] = { leadId, threadId: tid };
   }
 
-  // Phase E — build message rows (attachments + AI extraction per message)
-  for (const { msg, counterpart, direction, pid } of fresh) {
-    const lead = leadByEmail.get(counterpart);
-    const threadId = lead
-      ? threadByKey.get(threadKey(lead.id, msg.subject))
-      : undefined;
-    if (!lead || !threadId) {
+  // Phase E — build message rows (attachments per message)
+  for (let i = 0; i < fresh.length; i++) {
+    const { msg, counterpart, direction, pid } = fresh[i];
+    const r = resolution[i];
+    if (!r) {
       result.errors.push(`${counterpart}: could not resolve lead/thread`);
       continue;
     }
+    const threadId = r.threadId;
+    const leadId = r.leadId;
 
     try {
       const providerMessageId = pid;
@@ -426,8 +472,8 @@ async function processMessages(
       // Defer timestamp updates — applied once per entity after the inserts
       if (!threadLatest.has(threadId) || sentAt > threadLatest.get(threadId)!)
         threadLatest.set(threadId, sentAt);
-      if (!leadLatest.has(lead.id) || sentAt > leadLatest.get(lead.id)!)
-        leadLatest.set(lead.id, sentAt);
+      if (!leadLatest.has(leadId) || sentAt > leadLatest.get(leadId)!)
+        leadLatest.set(leadId, sentAt);
     } catch (err) {
       result.errors.push(`${counterpart}: ${(err as Error).message}`);
     }

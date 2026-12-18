@@ -125,6 +125,7 @@ export async function POST(req: Request) {
           company_name: toEmail,
           contact_name: toEmail,
           contact_email: toEmail,
+          status: "qualified",
           specs: {},
         })
         .select("id")
