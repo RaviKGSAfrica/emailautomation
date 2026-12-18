@@ -168,13 +168,51 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
     setThreadClientName(thread?.client_name ?? "");
   }, [thread?.id, thread?.client_name]);
 
+  const [threadNameSaved, setThreadNameSaved] = useState(false);
   const saveThreadClientName = async () => {
-    if (!thread) return;
+    if (!thread || !lead) return;
     const name = threadClientName.trim();
-    await supabase
+    // The name this thread was displaying before the edit — every other
+    // thread showing the same client name gets renamed too (cross-sell
+    // threads under different leads included). Threads with a different
+    // custom name are untouched.
+    const oldEffective = (thread.client_name ?? lead.company_name ?? "").trim();
+    const { error } = await supabase
       .from("email_threads")
       .update({ client_name: name || null })
       .eq("id", thread.id);
+    if (error) {
+      alert(`Could not save client name: ${error.message}`);
+      return;
+    }
+    if (oldEffective) {
+      const [{ data: allThreads }, { data: allLeads }] = await Promise.all([
+        supabase.from("email_threads").select("id,lead_id,client_name"),
+        supabase.from("leads").select("id,company_name"),
+      ]);
+      const companyByLead = new Map(
+        (allLeads ?? []).map((l) => [l.id, l.company_name as string | null])
+      );
+      const targets = (allThreads ?? []).filter((t) => {
+        if (t.id === thread.id) return false;
+        const disp = (
+          (t.client_name as string | null) ??
+          companyByLead.get(t.lead_id as string) ??
+          ""
+        ).trim();
+        return disp === oldEffective;
+      });
+      await Promise.all(
+        targets.map((t) =>
+          supabase
+            .from("email_threads")
+            .update({ client_name: name || null })
+            .eq("id", t.id)
+        )
+      );
+    }
+    setThreadNameSaved(true);
+    setTimeout(() => setThreadNameSaved(false), 2000);
   };
 
   useEffect(() => {
@@ -200,7 +238,19 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
 
   const saveLead = async () => {
     if (!lead) return;
+    const oldName = (lead.company_name ?? "").trim();
+    const newName = (leadForm.company_name ?? "").trim();
     await supabase.from("leads").update(leadForm).eq("id", lead.id);
+    // Propagate: threads that explicitly overrode their name with the old
+    // company name get renamed too. Threads with no override follow the lead
+    // automatically; threads with a different custom name are untouched.
+    if (oldName && newName && oldName !== newName) {
+      await supabase
+        .from("email_threads")
+        .update({ client_name: newName })
+        .eq("lead_id", lead.id)
+        .eq("client_name", oldName);
+    }
     setEditingLead(false);
     onLeadUpdated();
   };
@@ -439,11 +489,12 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
                     onClick={saveThreadClientName}
                     className="text-[10px] font-medium px-2 py-1 rounded-md bg-slate-700 text-white hover:bg-slate-600 shrink-0"
                   >
-                    Set
+                    {threadNameSaved ? "✓ Saved" : "Set"}
                   </button>
                 </div>
                 <p className="text-[10px] text-slate-400 mt-1">
-                  Applies to this thread only — new replies with the same subject keep it.
+                  Applies to this thread only — saved permanently; new replies
+                  with the same subject keep it. Clear the field + Set to remove.
                 </p>
               </div>
             )}
