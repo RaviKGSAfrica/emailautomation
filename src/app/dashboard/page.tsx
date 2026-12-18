@@ -68,7 +68,16 @@ const CARD_THEMES: Record<string, { bg: string; border: string; accent: string; 
   },
 };
 
-// Lifecycle stage → bar color for the pipeline-by-stage chart
+// Lifecycle stage → display label + bar color for pipeline-by-stage
+const STAGE_LABELS: Record<string, string> = {
+  NEW: "New",
+  QUOTED: "Quoted",
+  AUDIT_SCHEDULED: "Audit scheduled",
+  AUDIT_IN_PROGRESS: "Audit in progress",
+  CERTIFIED: "Won",
+  LOST: "Lost",
+};
+
 const STAGE_COLORS: Record<string, string> = {
   NEW: "bg-slate-400",
   QUOTED: "bg-amber-500",
@@ -578,7 +587,8 @@ export default function DashboardPage() {
                   <div key={stage} className="flex items-center gap-3">
                     <span className="w-36 shrink-0 text-xs font-medium text-slate-600 truncate">
                       <span className={`inline-block h-2 w-2 rounded-full mr-1.5 ${bar}`} />
-                      {stage} <span className="text-slate-400">({count})</span>
+                      {STAGE_LABELS[stage] ?? stage}{" "}
+                      <span className="text-slate-400">({count})</span>
                     </span>
                     <div className="flex-1 h-5 bg-slate-100 rounded-md overflow-hidden">
                       <div
@@ -818,7 +828,9 @@ export default function DashboardPage() {
                     </select>
                   </td>
                   <td className="px-4 py-3">
-                    <span className="text-xs text-slate-500">{lead.stage ?? "—"}</span>
+                    <span className="text-xs text-slate-500">
+                      {lead.stage ? (STAGE_LABELS[lead.stage] ?? lead.stage) : "—"}
+                    </span>
                   </td>
                   <td className="px-4 py-3 text-slate-600">
                     {lead.last_contacted_at
