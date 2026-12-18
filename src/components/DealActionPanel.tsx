@@ -286,7 +286,35 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
       .from("leads")
       .update({ status, stage })
       .eq("id", lead.id);
-    if (error) alert(`Could not update pipeline: ${error.message}`);
+    if (error) {
+      alert(`Could not update pipeline: ${error.message}`);
+      return;
+    }
+    // Winning the deal accepts its quote so dashboard win metrics reflect it
+    if (status === "won") {
+      const { data: leadQuotes } = await supabase
+        .from("quotations")
+        .select("id, status, is_active, created_at")
+        .eq("lead_id", lead.id)
+        .order("created_at", { ascending: false });
+      const qs = (leadQuotes as Pick<Quotation, "id" | "status" | "is_active" | "created_at">[] | null) ?? [];
+      if (!qs.some((q) => q.status === "ACCEPTED")) {
+        const target =
+          qs.find((q) => q.is_active) ?? qs.find((q) => q.status !== "DRAFT");
+        if (target) {
+          await supabase
+            .from("quotations")
+            .update({ status: "ACCEPTED", accepted_at: new Date().toISOString() })
+            .eq("id", target.id);
+        }
+      }
+      const { data } = await supabase
+        .from("quotations")
+        .select("*")
+        .eq("lead_id", lead.id)
+        .order("created_at", { ascending: false });
+      setQuotes((data as Quotation[] | null) ?? []);
+    }
     onLeadUpdated();
   };
 

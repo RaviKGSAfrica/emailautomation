@@ -385,6 +385,32 @@ export default function DashboardPage() {
         )
       );
       await supabase.from("leads").update({ status, stage }).eq("id", leadId);
+      // Winning the deal accepts its quote so win metrics reflect it
+      if (status === "won") {
+        const { data: leadQuotes } = await supabase
+          .from("quotations")
+          .select("id, status, is_active, created_at")
+          .eq("lead_id", leadId)
+          .order("created_at", { ascending: false });
+        const qs = leadQuotes ?? [];
+        if (!qs.some((q) => q.status === "ACCEPTED")) {
+          const target =
+            qs.find((q) => q.is_active) ?? qs.find((q) => q.status !== "DRAFT");
+          if (target) {
+            await supabase
+              .from("quotations")
+              .update({ status: "ACCEPTED", accepted_at: new Date().toISOString() })
+              .eq("id", target.id);
+            setQuotes((prev) =>
+              prev.map((q) =>
+                q.id === target.id
+                  ? { ...q, status: "ACCEPTED", accepted_at: new Date().toISOString() }
+                  : q
+              )
+            );
+          }
+        }
+      }
     },
     [supabase]
   );
