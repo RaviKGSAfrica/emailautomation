@@ -428,6 +428,12 @@ export default function DashboardPage() {
     [supabase]
   );
 
+  // Counted quote per lead (ACCEPTED → ★ → latest non-draft)
+  const quoteByLead = useMemo(
+    () => new Map(chosenQuotes.map((q) => [q.lead_id, q])),
+    [chosenQuotes]
+  );
+
   // Unique standards across each client's non-draft quotes (for the table column)
   const standardsByLead = useMemo(() => {
     const map = new Map<string, Set<string>>();
@@ -443,7 +449,6 @@ export default function DashboardPage() {
 
   // Export the currently filtered client list as CSV (opens in Excel)
   const exportCsv = () => {
-    const quoteByLead = new Map(chosenQuotes.map((q) => [q.lead_id, q]));
     const esc = (v: unknown) => {
       const s = v == null ? "" : String(v);
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -887,6 +892,7 @@ export default function DashboardPage() {
               <tr className="bg-slate-50 text-left text-[11px] uppercase tracking-wider text-slate-500">
                 <th className="px-4 py-3 font-semibold">Client</th>
                 <th className="px-4 py-3 font-semibold">Standards</th>
+                <th className="px-4 py-3 font-semibold">Amount</th>
                 <th className="px-4 py-3 font-semibold">Status</th>
                 <th className="px-4 py-3 font-semibold">Stage</th>
                 <th className="px-4 py-3 font-semibold">Last communication</th>
@@ -895,14 +901,14 @@ export default function DashboardPage() {
             <tbody>
               {loading && (
                 <tr>
-                  <td colSpan={5} className="px-4 py-10 text-center text-slate-400">
+                  <td colSpan={6} className="px-4 py-10 text-center text-slate-400">
                     Loading…
                   </td>
                 </tr>
               )}
               {!loading && filtered.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="px-4 py-10 text-center text-slate-400">
+                  <td colSpan={6} className="px-4 py-10 text-center text-slate-400">
                     No clients match the current filters
                   </td>
                 </tr>
@@ -922,6 +928,22 @@ export default function DashboardPage() {
                     {(() => {
                       const set = standardsByLead.get(lead.id);
                       return set?.size ? [...set].join(", ") : "—";
+                    })()}
+                  </td>
+                  <td className="px-4 py-3">
+                    {(() => {
+                      const q = quoteByLead.get(lead.id);
+                      return q ? (
+                        <span
+                          className={`text-xs font-semibold ${
+                            q.status === "ACCEPTED" ? "text-emerald-600" : "text-slate-700"
+                          }`}
+                        >
+                          {formatZAR(Number(q.total_amount || 0))}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-slate-400">—</span>
+                      );
                     })()}
                   </td>
                   <td className="px-4 py-3">
