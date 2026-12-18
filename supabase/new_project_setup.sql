@@ -151,15 +151,13 @@ drop trigger if exists trg_audits_touch on public.audits;
 create trigger trg_audits_touch before update on public.audits
   for each row execute function public.touch_updated_at();
 
--- Quote accepted → create audit + advance lead
+-- Quote accepted → mark lead won (no audit scheduling — platform doesn't audit)
 create or replace function public.handle_quote_accepted()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
   if new.status = 'ACCEPTED' and old.status is distinct from 'ACCEPTED' then
-    insert into public.audits (lead_id, type, status, scheduled_for, recertify_due_at)
-    values (new.lead_id, 'initial', 'scheduled', current_date, current_date + interval '90 days');
     update public.leads
-    set status = 'won', stage = 'AUDIT_SCHEDULED', audit_stage = 'in_progress', updated_at = now()
+    set status = 'won', stage = 'CERTIFIED', updated_at = now()
     where id = new.lead_id;
   end if;
   return new;
