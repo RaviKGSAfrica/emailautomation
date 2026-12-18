@@ -428,6 +428,56 @@ export default function DashboardPage() {
     [supabase]
   );
 
+  // Unique standards across each client's non-draft quotes (for the table column)
+  const standardsByLead = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    for (const q of quotes) {
+      const std = q.standard?.trim();
+      if (q.status === "DRAFT" || !std) continue;
+      const set = map.get(q.lead_id) ?? new Set<string>();
+      set.add(std);
+      map.set(q.lead_id, set);
+    }
+    return map;
+  }, [quotes]);
+
+  // Export the currently filtered client list as CSV (opens in Excel)
+  const exportCsv = () => {
+    const quoteByLead = new Map(chosenQuotes.map((q) => [q.lead_id, q]));
+    const esc = (v: unknown) => {
+      const s = v == null ? "" : String(v);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const header = [
+      "Client", "Company", "Standards", "Email", "Phone",
+      "Status", "Stage", "Quote status", "Quote value", "Created", "Last contact",
+    ];
+    const rows = filtered.map((l) => {
+      const q = quoteByLead.get(l.id);
+      return [
+        displayName(l),
+        l.company_name ?? "",
+        standardsByLead.has(l.id) ? [...standardsByLead.get(l.id)!].join(", ") : "",
+        l.contact_email ?? "",
+        l.phone ?? "",
+        l.status,
+        l.stage ? (STAGE_LABELS[l.stage] ?? l.stage) : "",
+        q?.status ?? "",
+        q ? Number(q.total_amount || 0) : "",
+        l.created_at ? new Date(l.created_at).toLocaleDateString() : "",
+        l.last_contacted_at ? new Date(l.last_contacted_at).toLocaleDateString() : "",
+      ].map(esc).join(",");
+    });
+    const csv = "﻿" + [header.map(esc).join(","), ...rows].join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `clients-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   // ---- Follow-up reminders: active leads with no contact in STALE_DAYS ----
   const needsAttention = useMemo(() => {
     const cutoff = Date.now() - STALE_DAYS * 86400000;
@@ -817,6 +867,13 @@ export default function DashboardPage() {
             placeholder="Search client, contact or email…"
             className="flex-1 min-w-56 text-sm border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
+          <button
+            onClick={exportCsv}
+            className="text-sm font-medium px-4 py-2 rounded-lg border border-slate-300 text-slate-700 bg-white hover:bg-slate-50 transition-colors"
+            title="Download the filtered client list as a spreadsheet"
+          >
+            ⬇ Excel
+          </button>
           <span className="text-xs text-slate-500">
             {filtered.length} of {periodLeads.length} clients
             {periodRange && " (in selected period)"}
@@ -829,7 +886,7 @@ export default function DashboardPage() {
             <thead>
               <tr className="bg-slate-50 text-left text-[11px] uppercase tracking-wider text-slate-500">
                 <th className="px-4 py-3 font-semibold">Client</th>
-                <th className="px-4 py-3 font-semibold">Contact</th>
+                <th className="px-4 py-3 font-semibold">Standards</th>
                 <th className="px-4 py-3 font-semibold">Status</th>
                 <th className="px-4 py-3 font-semibold">Stage</th>
                 <th className="px-4 py-3 font-semibold">Last communication</th>
@@ -861,7 +918,12 @@ export default function DashboardPage() {
                     </div>
                     <div className="text-xs text-slate-400">{lead.contact_email}</div>
                   </td>
-                  <td className="px-4 py-3 text-slate-600">{lead.contact_name || "—"}</td>
+                  <td className="px-4 py-3 text-slate-600">
+                    {(() => {
+                      const set = standardsByLead.get(lead.id);
+                      return set?.size ? [...set].join(", ") : "—";
+                    })()}
+                  </td>
                   <td className="px-4 py-3">
                     <select
                       value={lead.status}
