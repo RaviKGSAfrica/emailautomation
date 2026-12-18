@@ -245,6 +245,15 @@ export default function DashboardPage() {
     return chosen;
   }, [periodQuotes]);
 
+  // Total value of won (ACCEPTED) quotes in the current period view
+  const wonValue = useMemo(
+    () =>
+      chosenQuotes
+        .filter((q) => q.status === "ACCEPTED")
+        .reduce((s, q) => s + Number(q.total_amount || 0), 0),
+    [chosenQuotes]
+  );
+
   // ---- Quote analytics ----
   const analytics = useMemo(() => {
     const live = chosenQuotes.filter((q) => q.status !== "DRAFT");
@@ -329,15 +338,19 @@ export default function DashboardPage() {
       value: number;
       accepted: number;
       acceptedValue: number;
+      clients: Map<string, string>;
     }
+    const leadById = new Map(leads.map((l) => [l.id, l]));
     const bump = (map: Map<string, Bucket>, key: string, q: Quotation) => {
-      const cur = map.get(key) ?? { count: 0, value: 0, accepted: 0, acceptedValue: 0 };
+      const cur = map.get(key) ?? { count: 0, value: 0, accepted: 0, acceptedValue: 0, clients: new Map<string, string>() };
       cur.count++;
       cur.value += Number(q.total_amount || 0);
       if (q.status === "ACCEPTED") {
         cur.accepted++;
         cur.acceptedValue += Number(q.total_amount || 0);
       }
+      const lead = leadById.get(q.lead_id);
+      if (lead) cur.clients.set(lead.id, displayName(lead));
       map.set(key, cur);
     };
     const byStandard = new Map<string, Bucket>();
@@ -349,10 +362,10 @@ export default function DashboardPage() {
     }
     const toRows = (m: Map<string, Bucket>) =>
       [...m.entries()]
-        .map(([label, v]) => ({ label, ...v }))
+        .map(([label, v]) => ({ label, ...v, clients: [...v.clients.values()].sort() }))
         .sort((a, b) => b.value - a.value);
     return { standards: toRows(byStandard), types: toRows(byType) };
-  }, [chosenQuotes]);
+  }, [chosenQuotes, leads, threadNames]);
 
   // ---- Pipeline board: leads grouped by status, movable via dropdown ----
   const board = useMemo(() => {
@@ -474,6 +487,11 @@ export default function DashboardPage() {
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 pl-4 mt-0.5">
                   {s === "all" ? "All clients" : s}
                 </div>
+                {s === "won" && wonValue > 0 && (
+                  <div className="text-[11px] font-bold text-emerald-600 pl-4 mt-0.5">
+                    {formatZAR(wonValue)} won
+                  </div>
+                )}
               </button>
             );
           })}
@@ -571,8 +589,14 @@ export default function DashboardPage() {
                         key={r.label}
                         className="flex items-center justify-between gap-2 text-xs border-b border-slate-50 pb-1"
                       >
-                        <span className="font-medium text-slate-700 flex-1 truncate">
-                          {r.label}
+                        <span className="font-medium text-slate-700 flex-1 min-w-0">
+                          <span className="block truncate">{r.label}</span>
+                          {r.clients.length > 0 && (
+                            <span className="block text-[10px] font-normal text-slate-400 truncate">
+                              {r.clients.slice(0, 4).join(", ")}
+                              {r.clients.length > 4 ? ` +${r.clients.length - 4} more` : ""}
+                            </span>
+                          )}
                         </span>
                         <span className="text-slate-500 shrink-0">
                           {r.count} ·{" "}
