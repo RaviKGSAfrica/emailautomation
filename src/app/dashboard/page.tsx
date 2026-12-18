@@ -212,8 +212,9 @@ export default function DashboardPage() {
     return c;
   }, [periodLeads]);
 
-  // The quote that counts per client: explicitly selected (★ follow-up),
-  // else the most recent non-draft quotation.
+  // The quote that counts per client: an ACCEPTED (won) quote always wins —
+  // otherwise the ★ selected one, else the most recent non-draft. Without
+  // this, a win on an older quote is hidden by a newer sent quote.
   const chosenQuotes = useMemo(() => {
     const byLead = new Map<string, Quotation[]>();
     for (const q of periodQuotes) {
@@ -226,7 +227,10 @@ export default function DashboardPage() {
       const sorted = [...list].sort(
         (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
       );
-      const sel = sorted.find((q) => q.is_active) ?? sorted.find((q) => q.status !== "DRAFT");
+      const sel =
+        sorted.find((q) => q.status === "ACCEPTED") ??
+        sorted.find((q) => q.is_active) ??
+        sorted.find((q) => q.status !== "DRAFT");
       if (sel) chosen.push(sel);
     }
     return chosen;
