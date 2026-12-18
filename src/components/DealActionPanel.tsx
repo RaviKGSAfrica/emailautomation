@@ -27,17 +27,6 @@ function Card({ title, children }: { title: string; children: React.ReactNode })
 const ENQUIRY_TYPES = ["Audit", "Training", "Others"] as const;
 const ITEM_LABELS = ["YEAR 1", "YEAR 2", "YEAR 3", "TRAINING", "OTHERS"] as const;
 
-// Manually captured audit details — stored in leads.specs, feeds {{standards}}
-// etc. in email templates.
-const SPEC_FIELDS = [
-  { key: "standards", label: "Standards", placeholder: "ISO 9001:2015, ISO 14001" },
-  { key: "requested_scope", label: "Scope", placeholder: "Certification audit" },
-  { key: "employee_count", label: "Employees", placeholder: "85" },
-  { key: "preferred_window", label: "Preferred window", placeholder: "Next quarter" },
-  { key: "urgency", label: "Urgency", placeholder: "low / medium / high" },
-  { key: "industry", label: "Industry", placeholder: "Manufacturing" },
-] as const;
-
 interface QuoteDraft {
   standard: string;
   enquiryType: string;
@@ -134,8 +123,6 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
     id: string;
     draft: QuoteDraft;
   } | null>(null);
-  const [specForm, setSpecForm] = useState<Record<string, string>>({});
-  const [specSaved, setSpecSaved] = useState(false);
   const [threadClientName, setThreadClientName] = useState("");
   const [leadForm, setLeadForm] = useState({
     company_name: "",
@@ -224,15 +211,6 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
         contact_email: lead.contact_email ?? "",
         phone: lead.phone ?? "",
       });
-      const specs = (lead.specs ?? {}) as Record<string, unknown>;
-      setSpecForm(
-        Object.fromEntries(
-          SPEC_FIELDS.map((f) => [
-            f.key,
-            Array.isArray(specs[f.key]) ? (specs[f.key] as unknown[]).join(", ") : String(specs[f.key] ?? ""),
-          ])
-        )
-      );
     }
   }, [lead?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -372,37 +350,6 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
     setQuotes((data as Quotation[] | null) ?? []);
   };
 
-  const saveSpecs = async () => {
-    if (!lead) return;
-    const specs: Record<string, unknown> = { ...((lead.specs ?? {}) as Record<string, unknown>) };
-    for (const f of SPEC_FIELDS) {
-      const v = (specForm[f.key] ?? "").trim();
-      if (!v) {
-        delete specs[f.key];
-      } else if (f.key === "standards") {
-        specs[f.key] = v.split(",").map((s) => s.trim()).filter(Boolean);
-      } else if (f.key === "employee_count") {
-        specs[f.key] = Number(v) || v;
-      } else {
-        specs[f.key] = v;
-      }
-    }
-    const { error } = await supabase.from("leads").update({ specs }).eq("id", lead.id);
-    if (!error) {
-      setSpecSaved(true);
-      setTimeout(() => setSpecSaved(false), 2000);
-    } else {
-      alert(`Save failed: ${error.message}`);
-    }
-    onLeadUpdated();
-  };
-
-  const specs = lead.specs ?? {};
-  const managedKeys = new Set<string>(SPEC_FIELDS.map((f) => f.key));
-  const specEntries = Object.entries(specs).filter(
-    ([k, v]) => !managedKeys.has(k) && v != null && v !== ""
-  );
-
   return (
     <aside className="w-80 shrink-0 border-l border-slate-200 bg-slate-50 overflow-y-auto p-4 space-y-4">
       {/* Lead summary — editable CRM record */}
@@ -518,44 +465,6 @@ export default function DealActionPanel({ lead, thread, onLeadUpdated }: Props) 
             </button>
           ))}
         </div>
-      </Card>
-
-      <Card title="Audit details">
-        <div className="space-y-2">
-          {SPEC_FIELDS.map((f) => (
-            <div key={f.key}>
-              <label className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400 mb-0.5">
-                {f.label}
-              </label>
-              <input
-                value={specForm[f.key] ?? ""}
-                onChange={(e) =>
-                  setSpecForm((s) => ({ ...s, [f.key]: e.target.value }))
-                }
-                placeholder={f.placeholder}
-                className="w-full text-xs border border-slate-300 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-          ))}
-          <button
-            onClick={saveSpecs}
-            className="w-full text-xs font-medium px-3 py-1.5 rounded-lg bg-slate-800 text-white hover:bg-slate-700"
-          >
-            {specSaved ? "✓ Saved" : "Save details"}
-          </button>
-        </div>
-        {specEntries.length > 0 && (
-          <dl className="space-y-1.5 mt-3 pt-3 border-t border-slate-100">
-            {specEntries.map(([k, v]) => (
-              <div key={k} className="flex justify-between gap-2 text-xs">
-                <dt className="text-slate-500 capitalize">{k.replace(/_/g, " ")}</dt>
-                <dd className="text-slate-800 font-medium text-right truncate">
-                  {Array.isArray(v) ? v.join(", ") : String(v)}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        )}
       </Card>
 
       <Card title="Quotations">
