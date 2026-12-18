@@ -64,20 +64,14 @@ function subjectKey(subject: string | null | undefined): string {
   return s.replace(/\s+/g, " ").trim();
 }
 
-// Client mail is received on kgs@ and forwarded to ravi@, so it arrives as
-// own-domain → own-domain. Detect forwards (FW:/Fwd: subject, "Forwarded
-// message" banner, or an embedded message/rfc822 part) and recover the
-// original external sender to use as the lead counterpart.
+// ALL client mail arrives via kgs@ → ravi@, so every own→own message gets
+// scanned for an external counterpart — embedded message/rfc822 parts and
+// forwarded header blocks (From:/To:/Sent:/Subject:). Internal notes yield
+// no external address and are skipped by the caller.
 async function extractForwardedClient(
   msg: SyncedEmail,
   domains: string[]
 ): Promise<{ email: string; name?: string } | null> {
-  const looksForwarded =
-    /^\s*(re|fw|fwd)?\s*:?\s*(fw|fwd)\s*:/i.test(msg.subject ?? "") ||
-    /\bfw(d)?:/i.test(msg.subject ?? "") ||
-    /forwarded message|original message/i.test(msg.text ?? "");
-  if (!looksForwarded) return null;
-
   const cleanEmail = (a: string) =>
     a.replace(/^mailto:/i, "").trim().toLowerCase();
   const pick = (addr: string | undefined | null, name?: string | null) => {
@@ -122,6 +116,22 @@ async function extractForwardedClient(
     const hit = pick(addr, name || undefined);
     if (hit) return hit;
   }
+
+  // Fallback: outbound-copy forwards (From: kgs@, To: client@) — the client
+  // is the recipient, not the sender.
+  const toLines = [...text.matchAll(/^\s*to:\s*(.+)$/gim)].map((m) => ({
+    line: m[1],
+    index: m.index ?? 0,
+  }));
+  for (const { line, index } of toLines) {
+    const window = text.slice(index, index + 600);
+    if (!/^(sent|date|from|subject|cc):/im.test(window)) continue;
+    const addr =
+      line.match(/<([^>\s]+@[^>\s]+)>/)?.[1] ??
+      line.match(/[\w.+-]+@[\w-]+\.[\w.]+/)?.[0];
+    const hit = pick(addr);
+    if (hit) return hit;
+  }
   return null;
 }
 
@@ -138,14 +148,29 @@ function guessClientName(subject: string | null | undefined): {
     const name = enquiry[1].trim().replace(/\s+/g, " ");
     if (name) out.contact = name;
   }
-  // Parenthesised company hints — skip legal-entity/noise suffixes like
-  // "(PTY)", "(Ltd)", "(KGS Certification)" which are ours, not the client.
+  // Parenthesised company hints — handles one level of nesting, e.g.
+  // "(MKT PROJECTS (PTY)LTD)" or "(Okuhle Engineering (Pty) Ltd)". Skips
+  // legal-entity/noise suffixes like "(KGS Certification)" — that's us.
   const NOISE =
     /^(re|fw|fwd|pty|ltd|pty\)?\s*ltd|kgs|kgs certification|certification|proposal|quote|audit)s?$/i;
-  const parens = [...s.matchAll(/\(([^()]{2,80})\)/g)]
-    .map((m) => m[1].trim())
-    .filter((p) => p && !NOISE.test(p) && !/^(re|fw|fwd)/i.test(p));
-  if (parens.length) out.company = parens[parens.length - 1];
+  const parenRe = /\((?:[^()]|\([^()]*\))*\)/g;
+  const candidates = [...s.matchAll(parenRe)]
+    .map((m) =>
+      m[0]
+        .slice(1, -1)
+        // strip inner entity suffixes: "(PTY)", "(Ltd)", "(Pty) Ltd"
+        .replace(/\((?:pty|ltd|pty\)?\s*ltd)\)/gi, "")
+        .replace(/\s+/g, " ")
+        .trim()
+    )
+    .filter(Boolean);
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    const c = candidates[i];
+    if (!NOISE.test(c) && !/^(re|fw|fwd)/i.test(c)) {
+      out.company = c;
+      break;
+    }
+  }
   return out;
 }
 
@@ -199,6 +224,7 @@ async function processMessages(
     msg: SyncedEmail;
     counterpart: string;
     counterpartName?: string;
+    forwarded?: boolean;
     direction: "inbound" | "outbound";
     pid: string;
   }
@@ -216,12 +242,14 @@ async function processMessages(
     // Own → own mail is usually internal — unless it's a forwarded client
     // email, in which case the real counterpart is the original sender.
     let counterpartName: string | undefined;
+    let forwarded = false;
     if (!counterpart && fromOwn && toOwn) {
       const client = await extractForwardedClient(msg, domains);
       if (client) {
         counterpart = client.email;
         counterpartName = client.name;
         direction = "inbound";
+        forwarded = true;
       }
     }
     if (!counterpart || isOwnAddress(counterpart, domains)) {
@@ -234,7 +262,7 @@ async function processMessages(
       continue;
     }
     batchSeen.add(pid);
-    pending.push({ msg, counterpart, counterpartName, direction, pid });
+    pending.push({ msg, counterpart, counterpartName, forwarded, direction, pid });
   }
 
   // Skip messages already in the DB before doing lead/thread work — avoids
@@ -382,8 +410,9 @@ async function processMessages(
     const isOut = p.direction === "outbound";
     const guessed = guessClientName(p.msg.subject);
     // For forwarded mail the envelope sender is the forwarder (kgs@) —
-    // the client's name comes from the extracted forward header instead.
-    const senderName = p.counterpartName ?? p.msg.fromName;
+    // never use its display name; fall back to the client email instead.
+    const senderName =
+      p.counterpartName ?? (p.forwarded ? undefined : p.msg.fromName);
     const { data, error } = await supabaseAdmin
       .from("leads")
       .insert({
