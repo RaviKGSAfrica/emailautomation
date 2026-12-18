@@ -203,6 +203,7 @@ async function processMessages(
     pid: string;
   }
   const pending: Pending[] = [];
+  const batchSeen = new Set<string>();
   for (const msg of messages) {
     const fromOwn = isOwnAddress(msg.fromAddress, domains);
     const toOwn = isOwnAddress(msg.toAddress, domains);
@@ -228,10 +229,11 @@ async function processMessages(
       continue;
     }
     const pid = msg.messageId ?? fallbackMessageId(msg);
-    if (deletedIds.has(pid)) {
+    if (deletedIds.has(pid) || batchSeen.has(pid)) {
       result.skipped++;
       continue;
     }
+    batchSeen.add(pid);
     pending.push({ msg, counterpart, counterpartName, direction, pid });
   }
 
@@ -638,7 +640,23 @@ export async function POST(req: Request) {
     const since = full ? undefined : (sinceMap.get(folder) ?? fallbackSince);
     let messages: SyncedEmail[];
     try {
-      messages = await fetchMailboxMessages(folder, limit, undefined, since);
+      const sinceMsgs = await fetchMailboxMessages(folder, limit, undefined, since);
+      if (full || !since) {
+        messages = sinceMsgs;
+      } else {
+        // Safety net: SINCE uses the server's INTERNALDATE — mail moved into
+        // the folder or carrying an old date can predate the watermark and be
+        // missed forever. Always union in the newest few messages; pid dedupe
+        // filters the overlap.
+        const latest = await fetchMailboxMessages(folder, 15);
+        const seen = new Set<string>();
+        messages = [...sinceMsgs, ...latest].filter((m) => {
+          const k = m.messageId ?? fallbackMessageId(m);
+          if (seen.has(k)) return false;
+          seen.add(k);
+          return true;
+        });
+      }
     } catch (err) {
       errors.push(`${folder}: ${(err as Error).message}`);
       continue;
